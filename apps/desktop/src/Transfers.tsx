@@ -123,7 +123,7 @@ export function Transfers({ jobs, attempt, open, start }: { jobs: Job[]; attempt
         <button className="empty drop" onClick={fresh}>
           <Frog mood="happy" width={132} />
           <h2>Drop files here</h2>
-          <p>Large ones too: a copy goes on where it was, after a crash, a restart or a pulled plug.</p>
+          <p>Large ones too: a copy goes on where it was, after a crash, a restart or an unplugged drive.</p>
         </button>
       )}
       {working.map((j) => <Big key={j.id} job={j} attempt={attempt} open={() => open(j.id)} />)}
