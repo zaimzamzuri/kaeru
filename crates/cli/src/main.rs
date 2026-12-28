@@ -10,7 +10,7 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = r"Kaeru copies large files so that a copy goes on after a crash, a pulled plug or a restart.
+const HELP: &str = r"Kaeru copies large files so that a copy goes on after a crash, a restart or an unplugged drive.
 
   kaeru copy SOURCE... FOLDER    copy files and folders into a folder
   kaeru move SOURCE... FOLDER    the same, and remove each original once its copy is safe
