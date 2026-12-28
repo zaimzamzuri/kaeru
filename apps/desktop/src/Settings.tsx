@@ -29,11 +29,11 @@ export function Settings({ settings, attempt }: { settings: Wishes; attempt: Try
           <input type="checkbox" role="switch" disabled={!here} checked={here?.autostart ?? false} onChange={turn("autostart")} />
         </label>
         <label>
-          <span>"Paste with Kaeru" in Explorer<small>Right-click in a folder. Windows 11 shows it under "Show more options".</small></span>
+          <span>Kaeru in Explorer's menu<small>"Paste with Kaeru" in a folder, "Check with Kaeru" on a file. Windows 11 shows them under "Show more options".</small></span>
           <input type="checkbox" role="switch" disabled={!here} checked={here?.menu ?? false} onChange={turn("menu")} />
         </label>
         <label>
-          <span>Tell me when a copy is over<small>Only while this window is closed.</small></span>
+          <span>Tell me when a copy or a check is over<small>Only while this window is closed.</small></span>
           <input type="checkbox" role="switch" checked={settings.notify} onChange={(e) => set({ notify: e.target.checked })} />
         </label>
       </section>

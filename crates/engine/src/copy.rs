@@ -5,6 +5,7 @@
 
 use crate::breaks;
 use platform::{STEP, Way, read_at, write_at};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
@@ -312,15 +313,15 @@ fn write_all(
     Err(trouble.unwrap_or(Trouble::Stopped))
 }
 
-/// Reads a stretch of a file from the disk and compares it with its checksums. False: something in it is different.
-pub fn check(
+/// Reads a stretch of a file from the disk, block after block. False: `work` has seen enough.
+fn each(
     file: &File,
     way: Way,
     (from, size): (u64, u64),
-    sums: &dyn Fn(u64) -> Option<Sum>,
     buffers: &mut Buffers,
     control: &Control,
     seen: &dyn Fn(u64),
+    work: &mut dyn FnMut(&Block) -> bool,
 ) -> Result<bool, Trouble> {
     let (give, free) = buffers.hand_out(4);
     let (result, free) = std::thread::scope(|threads| {
@@ -330,22 +331,13 @@ pub fn check(
             free
         });
         let work = move || {
-            let (mut sum, mut at) = (blake3::Hasher::new(), from);
+            let mut at = from;
             for block in blocks {
-                let block = match block {
-                    Ok(block) => block,
-                    // It is shorter than it should be.
-                    Err(Trouble::Changed) => return Ok(false),
-                    Err(e) => return Err(e),
-                };
-                sum.update(block.data());
-                at = block.at + block.long as u64;
-                if (at % SEGMENT == 0 || at == size) && sums(block.at / SEGMENT) != Some(*sum.finalize().as_bytes()) {
+                let block = block?;
+                if !work(&block) {
                     return Ok(false);
                 }
-                if at % SEGMENT == 0 {
-                    sum.reset();
-                }
+                at = block.at + block.long as u64;
                 seen(at);
                 let _ = give.send(block);
             }
@@ -357,6 +349,78 @@ pub fn check(
         buffers.0.extend(free.try_iter());
     }
     result
+}
+
+/// The checksum of every segment, one after the other. False: `next` does not want any more.
+pub fn segments(
+    file: &File,
+    way: Way,
+    size: u64,
+    buffers: &mut Buffers,
+    control: &Control,
+    seen: &dyn Fn(u64),
+    next: &mut dyn FnMut(u64, Sum) -> bool,
+) -> Result<bool, Trouble> {
+    segments_of(file, way, (0, size), buffers, control, seen, next)
+}
+
+fn segments_of(
+    file: &File,
+    way: Way,
+    (from, size): (u64, u64),
+    buffers: &mut Buffers,
+    control: &Control,
+    seen: &dyn Fn(u64),
+    next: &mut dyn FnMut(u64, Sum) -> bool,
+) -> Result<bool, Trouble> {
+    let mut sum = blake3::Hasher::new();
+    each(file, way, (from, size), buffers, control, seen, &mut |block| {
+        sum.update(block.data());
+        let end = block.at + block.long as u64;
+        if !end.is_multiple_of(SEGMENT) && end != size {
+            return true;
+        }
+        let whole = *sum.finalize().as_bytes();
+        sum.reset();
+        next(block.at / SEGMENT, whole)
+    })
+}
+
+/// Reads a stretch of a file from the disk and compares it with its checksums. False: something in it is different.
+pub fn check(
+    file: &File,
+    way: Way,
+    stretch: (u64, u64),
+    sums: &dyn Fn(u64) -> Option<Sum>,
+    buffers: &mut Buffers,
+    control: &Control,
+    seen: &dyn Fn(u64),
+) -> Result<bool, Trouble> {
+    match segments_of(file, way, stretch, buffers, control, seen, &mut |n, sum| sums(n) == Some(sum)) {
+        // It is shorter than it should be.
+        Err(Trouble::Changed) => Ok(false),
+        other => other,
+    }
+}
+
+/// The checksums of a whole file that people compare with those of others: SHA-256 and BLAKE3.
+pub fn sums(
+    file: &File,
+    way: Way,
+    size: u64,
+    buffers: &mut Buffers,
+    control: &Control,
+    seen: &dyn Fn(u64),
+) -> Result<(Sum, Sum), Trouble> {
+    let (mut sha, mut blake) = (Sha256::new(), blake3::Hasher::new());
+    each(file, way, (0, size), buffers, control, seen, &mut |block| {
+        std::thread::scope(|threads| {
+            threads.spawn(|| blake.update(block.data()));
+            sha.update(block.data());
+        });
+        true
+    })?;
+    Ok((sha.finalize().into(), *blake.finalize().as_bytes()))
 }
 
 /// Reads a small file from the disk itself, past the cache, and compares it with what was written.

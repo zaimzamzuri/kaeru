@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 blake3 = "1"
+sha2 = "0.11"
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "io-util", "net"] }
 tempfile = "3"
 windows-sys = "0.61"
@@ -39,6 +40,8 @@ debug = false
 
 # Checksums are far too slow without this, and tests copy real bytes.
 [profile.dev.package.blake3]
+opt-level = 3
+[profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.libsqlite3-sys]
 opt-level = 2

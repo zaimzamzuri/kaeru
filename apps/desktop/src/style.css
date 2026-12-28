@@ -112,6 +112,41 @@ main { overflow: auto; scrollbar-gutter: stable; }
 .row .problems, .row .failed { color: var(--bad); font-weight: 600; }
 .row .waiting_answer, .row .waiting_device, .row .waiting_space { color: var(--note); font-weight: 600; }
 
+.check { padding: 16px 18px; margin-bottom: 14px; }
+.check > header { display: flex; align-items: center; gap: 14px; }
+.check > header > div:nth-child(2) { flex: 1; min-width: 0; }
+.check header p { color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+.check[data-mood="happy"] h2 { color: var(--word); }
+.check[data-mood="asks"] h2 { color: var(--bad); }
+.check .bar { margin-top: 16px; }
+.numbers.small { min-height: 44px; }
+.numbers.small strong { font-size: 24px; min-width: 66px; }
+.promise { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; margin-top: 14px; }
+.promise > span { color: var(--soft); }
+.promise small { grid-column: 2; color: var(--bad); }
+input[type="text"] { width: 100%; min-width: 0; min-height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); user-select: text; }
+input[type="text"]::placeholder { color: var(--soft); opacity: 1; }
+.promise input { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+.promise input:placeholder-shown { font-family: inherit; }
+.promise input[aria-invalid="true"] { border-color: var(--bad); }
+.group { margin-top: 14px; border-top: 1px solid var(--line); }
+.group h4 { display: flex; gap: 8px; font-size: 13px; font-weight: 600; padding: 12px 0 2px; }
+.group h4 span { color: var(--soft); font-weight: 400; }
+.group.bad h4 { color: var(--bad); }
+.group .files li { padding: 8px 0; }
+.sum { display: grid; grid-template-columns: 70px 1fr auto; align-items: center; gap: 10px; min-height: 30px; }
+.sum code { font: 12.5px/1.4 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; user-select: text; }
+.sum .icon { width: 28px; min-height: 28px; border-color: transparent; color: var(--soft); background: none; }
+.sum .icon:hover { background: var(--sunk); color: var(--ink); }
+.pair { padding: 16px 18px; margin-bottom: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pair .target { min-width: 0; }
+.pair .choices, .pair footer { grid-column: 1 / -1; }
+.pair footer { text-align: right; }
+.low { display: flex; align-items: center; gap: 18px; padding: 20px 22px; margin-bottom: 18px; }
+.low > svg { color: var(--word); flex: none; }
+.low > div:nth-child(2) { flex: 1; min-width: 0; }
+.low p { color: var(--soft); margin-top: 3px; max-width: 62ch; }
+
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 56px 24px; }
 .empty p { color: var(--soft); max-width: 46ch; margin-bottom: 14px; }
 .empty h2 { font-size: 22px; margin-top: 10px; }
@@ -179,5 +214,5 @@ td.actions button + button { margin-left: 6px; }
 .log li { display: flex; gap: 16px; }
 .log time { color: var(--soft); min-width: 76px; flex: none; }
 .only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media (max-width: 760px) { .app { grid-template-columns: 60px 1fr; } .rail { padding: 14px 8px; } .rail .logo b, .rail button { font-size: 0; } .rail .logo { padding: 0 0 14px; } .rail button { padding: 0 11px; position: relative; } .rail button em { position: absolute; right: 2px; top: 1px; } .page { padding: 18px 16px 40px; } .numbers .line { display: none; } }
+@media (max-width: 760px) { .app { grid-template-columns: 60px 1fr; } .rail { padding: 14px 8px; } .rail .logo b, .rail button { font-size: 0; } .rail .logo { padding: 0 0 14px; } .rail button { padding: 0 11px; position: relative; } .rail button em { position: absolute; right: 2px; top: 1px; } .page { padding: 18px 16px 40px; } .numbers .line { display: none; } .low { flex-wrap: wrap; } .low > div:nth-child(2) { flex-basis: 70%; } .pair { grid-template-columns: 1fr; } .check > header { flex-wrap: wrap; } .promise { grid-template-columns: 1fr; } .promise small { grid-column: 1; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

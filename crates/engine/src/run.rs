@@ -109,8 +109,38 @@ fn is(e: &io::Error, codes: &[i32]) -> bool {
 }
 
 /// Direct reading or writing does not work on this drive.
-fn no_direct(e: &io::Error) -> bool {
+pub fn no_direct(e: &io::Error) -> bool {
     is(e, &[87, 50])
+}
+
+/// Opens a file to read all of it. Somebody else may be writing to it: then it is read all the same.
+pub fn open_to_read(path: &Path, way: Way) -> io::Result<(File, Way)> {
+    let open = |way| match platform::open_source(path, way, true) {
+        Err(e) if is(&e, &[32]) => platform::open_source(path, way, false),
+        other => other,
+    };
+    match open(way) {
+        Err(e) if way == Way::Direct && no_direct(&e) => open(Way::Usual).map(|f| (f, Way::Usual)),
+        other => other.map(|f| (f, way)),
+    }
+}
+
+/// What an error of Windows means for people. None: the target is full.
+pub fn known(side: Side, e: &io::Error) -> Option<Note> {
+    Some(match e.raw_os_error().unwrap_or(0) {
+        112 | 39 | 1295 if side == Side::Target => return None,
+        32 | 33 => Note::Busy,
+        5 | 19 | 1314 | 1920 => Note::Denied,
+        2 | 3 if side == Side::Source => Note::Missing,
+        // The folder is there and the file cannot be made: that is how Windows' own protection looks from inside.
+        2 => Note::Protected,
+        123 | 161 | 206 | 1113 => Note::Name,
+        223 => Note::TooBig,
+        358..=404 => Note::Online,
+        23 | 27 | 31 | 483 | 1117 if side == Side::Source => Note::Unreadable,
+        23 | 27 | 29 | 31 | 483 | 1117 => Note::Damaged,
+        _ => Note::Other,
+    })
 }
 
 /// The way in which a drive that was pulled out answers.
@@ -343,21 +373,7 @@ impl<'a> Runner<'a> {
                 }
             }
         }
-        let known = match e.raw_os_error().unwrap_or(0) {
-            112 | 39 | 1295 if side == Side::Target => return Fate::Full,
-            32 | 33 => Note::Busy,
-            5 | 19 | 1314 | 1920 => Note::Denied,
-            2 | 3 if side == Side::Source => Note::Missing,
-            // The folder is there and the file cannot be made: that is how Windows' own protection looks from inside.
-            2 => Note::Protected,
-            123 | 161 | 206 | 1113 => Note::Name,
-            223 => Note::TooBig,
-            358..=404 => Note::Online,
-            23 | 27 | 31 | 483 | 1117 if side == Side::Source => Note::Unreadable,
-            23 | 27 | 29 | 31 | 483 | 1117 => Note::Damaged,
-            _ => Note::Other,
-        };
-        Fate::Note(known, Some(e.to_string()))
+        known(side, e).map_or(Fate::Full, |known| Fate::Note(known, Some(e.to_string())))
     }
 
     /// Writes down what became of a file. A drive that is gone or full ends the job for now instead, and the file waits.
@@ -494,18 +510,6 @@ impl<'a> Runner<'a> {
         Ok(self.store.save(&[item])?)
     }
 
-    /// Opens the original. Somebody else may be writing to it: then it is read all the same, and looked at again afterwards.
-    fn open(&self, path: &Path, way: Way) -> io::Result<(File, Way)> {
-        let open = |way| match platform::open_source(path, way, true) {
-            Err(e) if is(&e, &[32]) => platform::open_source(path, way, false),
-            other => other,
-        };
-        match open(way) {
-            Err(e) if way == Way::Direct && no_direct(&e) => open(Way::Usual).map(|f| (f, Way::Usual)),
-            other => other.map(|f| (f, way)),
-        }
-    }
-
     /// The end of what is on the disk already is read once more. Then the rest of it can be believed.
     fn can_go_on(&mut self, item: &Item, part: &Path) -> Result<bool, End> {
         let sums = self.store.sums(item.id)?;
@@ -551,7 +555,7 @@ impl<'a> Runner<'a> {
             return settled(self.meet_fate(item, note(Note::Online)));
         }
         let mut flow = self.flow(item);
-        let opened = self.open(&from, flow.from).and_then(|(file, way)| {
+        let opened = open_to_read(&from, flow.from).and_then(|(file, way)| {
             let (stamp, key) = (platform::stamp(&file.metadata()?), platform::key(&file)?);
             Ok((file, way, stamp, key))
         });
@@ -879,7 +883,7 @@ impl<'a> Runner<'a> {
         if platform::is_online_only(item.stamp.attributes) && !self.job.options.online {
             return Err(note(Note::Online));
         }
-        let (file, _) = self.open(&from, Way::Usual).map_err(bad)?;
+        let (file, _) = open_to_read(&from, Way::Usual).map_err(bad)?;
         for _ in 0..3 {
             let stamp = platform::stamp(&file.metadata().map_err(bad)?);
             if stamp.size > 16 * SMALL {

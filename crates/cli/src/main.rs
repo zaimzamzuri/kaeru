@@ -1,6 +1,7 @@
 //! Kaeru on the command line. It asks the service, exactly as the window does.
 
 mod bench;
+mod check;
 mod show;
 
 use link::{Client, Home};
@@ -23,6 +24,11 @@ const HELP: &str = r"Kaeru copies large files so that a copy goes on after a cra
   kaeru limit JOB MB             at most this many megabytes a second, 0 for no limit
   kaeru answer JOB skip | replace | newer | both
                                  what to do with names that are there already
+  kaeru hash FILE... [--sum SUM] [--blake3]
+                                 the SHA-256 of files and folders, or whether they have this SHA-256 or BLAKE3.
+                                 A list such as SHA256SUMS: whether every file in it is what it should be
+  kaeru compare FOLDER FOLDER [--content]
+                                 what is only in one of them, and what is different
   kaeru bench FROM TO [--size GB]
                                  how fast this computer copies, with files of its own
   kaeru quit                     end the service. Jobs go on the next time
@@ -36,8 +42,8 @@ Options of copy, move and paste:
 
   --json        answers for programs, one JSON value on each line
 
-It ends with 0 when everything is there, 3 when some files could not be copied, 4 when it waits for an answer,
-1 when something else went wrong, 2 when it did not understand.
+It ends with 0 when everything is there or the same, 3 when some files could not be copied or are not what they should
+be, 4 when it waits for an answer, 1 when something else went wrong, 2 when it did not understand.
 ";
 
 enum Trouble {
@@ -65,8 +71,8 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 3] = ["--if-exists", "--limit", "--size"];
-const ALONE: [&str; 4] = ["--verify", "--online", "--detach", "--json"];
+const WITH_VALUE: [&str; 4] = ["--if-exists", "--limit", "--size", "--sum"];
+const ALONE: [&str; 6] = ["--verify", "--online", "--detach", "--json", "--blake3", "--content"];
 
 impl Words {
     fn read(mut args: impl Iterator<Item = String>) -> std::result::Result<Words, String> {
@@ -121,6 +127,18 @@ fn main() -> ExitCode {
         _ => Words::read(args).map_err(Trouble::Usage).and_then(|words| {
             if command == "bench" {
                 return bench::run(&words.plain, words.value("--size"), words.has("--json"));
+            }
+            let paths = || words.plain.iter().map(PathBuf::from).collect::<Vec<_>>();
+            if command == "hash" {
+                if words.plain.is_empty() {
+                    return usage("Which files?");
+                }
+                let sum = words.value("--sum").unwrap_or_default();
+                return Ok(check::hash(paths(), sum, words.has("--blake3"), words.has("--json"))?);
+            }
+            if command == "compare" {
+                let [first, second] = paths().try_into().or_else(|_| usage("kaeru compare needs two folders."))?;
+                return Ok(check::compare(first, second, words.has("--content"), words.has("--json"))?);
             }
             let runtime =
                 tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;

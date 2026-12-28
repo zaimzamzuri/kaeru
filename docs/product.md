@@ -5,7 +5,8 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | Part | State |
 | --- | --- |
 | Copy and move large files so that nothing is lost and a copy goes on after an interruption | **done, version 0.1** |
-| See which program holds a file, safe removal of drives, clipboard history, checksums and comparing folders | planned |
+| Checksums of files, lists of checksums, comparing two folders | **done** |
+| See which program holds a file, safe removal of drives, clipboard history | planned |
 | Versioned backups with restore | planned, with an existing engine ([decision 6](decisions/0006-proven-engines-later.md)) |
 | Folders in step between your own computers | planned, with an existing engine |
 | A page for the phone, a program for Linux, control for AI agents | planned |

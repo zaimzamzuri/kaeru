@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today is the first part: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, and checking files and folders. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -12,6 +12,7 @@ What works today is the first part: copying and moving, with a queue, a history,
 - **Moves without risk.** An original is removed only after its copy was read again from the disk, compared, and has its final name.
 - **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
 - **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
+- **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
 - **Asks about names that are taken,** at the end, while everything else goes on. Or it follows a rule: keep, replace, keep the newer one, keep both.
 
 ## The three programs
@@ -26,9 +27,11 @@ What works today is the first part: copying and moving, with a queue, a history,
 kaeru copy D:\models F:\backup --verify
 kaeru list
 kaeru pause 3
+kaeru hash model.gguf --sum 8ec1b926…
+kaeru compare D:\models F:\backup\models --content
 ```
 
-`Kaeru.exe --background` starts without a window. *Start with Windows* and *"Paste with Kaeru" in Explorer* are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes both out of Windows again.
+`Kaeru.exe --background` starts without a window. *Start with Windows* and *Kaeru in Explorer's menu* ("Paste with Kaeru" in a folder, "Check with Kaeru" on a file) are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes both out of Windows again.
 
 Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port.
 

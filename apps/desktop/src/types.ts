@@ -23,8 +23,20 @@ export type System = { autostart: boolean; menu: boolean; version: string; data:
 export type Plan = {
   target_drive: string; free: number | null; same_drive: boolean; one_hard_disk: boolean; hard_disk: boolean; usb: boolean;
 };
+export type FoundKind = "sum" | "match" | "wrong" | "missing" | "unread" | "same" | "different" | "only_first" | "only_second";
+export type Check = {
+  id: number; what: "files" | "folders"; files?: string[]; sum?: string; first?: string; second?: string; content?: boolean;
+  state: "queued" | "looking" | "running" | "stopped" | "done" | "failed"; reason: string; all: Count; done: Count; now: string | null;
+  speed: number; remaining: number | null; active: number; counts: Partial<Record<FoundKind, number>>; promised: number; unmet: number;
+  finished: number | null;
+};
+export type Found = {
+  name: string; kind: FoundKind; size: number; modified: number; other: { size: number; modified: number } | null;
+  sha256: string | null; blake3: string | null; wanted: string | null; text: string | null; detail: string | null;
+};
 export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
-  | { event: "afresh" } | { event: "show" } | { event: "end" }
+  | { event: "check"; check: Check } | { event: "check_gone"; id: number }
+  | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

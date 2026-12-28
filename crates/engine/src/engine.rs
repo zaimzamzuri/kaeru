@@ -1,6 +1,7 @@
 //! All jobs together: which of them runs now, what others can ask for, and what they hear about.
 
 use crate::VERSION;
+use crate::check::{self, Check, Question};
 use crate::copy::Wish;
 use crate::model::*;
 use crate::run::{End, Live, Now, Runner, free_name, size};
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -31,11 +32,19 @@ pub enum Happened {
     Gone {
         id: i64,
     },
+    Check {
+        check: Box<check::View>,
+    },
+    CheckGone {
+        id: i64,
+    },
     Settings {
         settings: Settings,
     },
-    /// Somebody wants to see the window.
-    Show,
+    /// Somebody wants to see the window, and maybe one of its pages.
+    Show {
+        page: Option<String>,
+    },
     /// The engine ends.
     End,
 }
@@ -96,10 +105,26 @@ struct Running {
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// A check and its thread. Checks are not written down: they are there until the service ends.
+struct Checking {
+    check: Arc<Check>,
+    claims: Vec<(String, bool)>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Checking {
+    /// It has its thread. The check itself may not know it yet.
+    fn runs(&self) -> bool {
+        self.thread.lock().unwrap().is_some() && !self.check.state().is_over()
+    }
+}
+
 pub struct Engine {
     pub data: PathBuf,
     store: Store,
     running: Mutex<BTreeMap<i64, Arc<Running>>>,
+    checks: Mutex<BTreeMap<i64, Arc<Checking>>>,
+    next_check: AtomicI64,
     listeners: Mutex<Vec<Sender<Happened>>>,
     kick: Sender<()>,
     ending: AtomicBool,
@@ -118,9 +143,9 @@ fn value(v: impl Serialize) -> Answer {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
-fn claims(job: &Job) -> Vec<(String, bool)> {
+fn claims<'a>(volumes: impl Iterator<Item = &'a platform::Volume>) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();
-    for volume in job.roots.iter().map(|r| &r.from.volume).chain([&job.target.volume]) {
+    for volume in volumes {
         // A disk that does not say what it is counts as one with a moving head.
         let slow = volume.spins != Some(false) && volume.kind != Kind::Network;
         let disks: Vec<String> = if volume.disks.is_empty() {
@@ -171,6 +196,8 @@ impl Engine {
             data: data.into(),
             store,
             running: Mutex::default(),
+            checks: Mutex::default(),
+            next_check: AtomicI64::new(1),
             listeners: Mutex::default(),
             kick,
             ending: AtomicBool::new(false),
@@ -210,6 +237,7 @@ impl Engine {
     /// Nothing is at work and nothing waits.
     pub fn is_idle(&self) -> bool {
         self.running.lock().unwrap().is_empty()
+            && self.checks.lock().unwrap().values().all(|c| c.check.state().is_over())
             && self.store.jobs().is_ok_and(|jobs| {
                 !jobs.iter().any(|j| j.state == State::Queued || j.state.waits() || j.state.is_at_work())
             })
@@ -280,7 +308,38 @@ impl Engine {
         match what {
             "hello" => Ok(json!({ "version": VERSION, "data": self.data })),
             "show" => {
-                self.tell(&Happened::Show);
+                self.tell(&Happened::Show { page: given(args, "page")? });
+                Ok(Value::Null)
+            }
+            "check" => {
+                let question = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+                value(self.check_new(question)?)
+            }
+            "checks" => value(self.checks().iter().map(|c| c.check.view()).collect::<Vec<_>>()),
+            "check_view" => value(self.checking(id()?)?.check.view()),
+            "check_found" => {
+                let (kind, from): (_, Option<usize>) = (given(args, "kind")?, given(args, "from")?);
+                value(self.checking(id()?)?.check.found(kind, from.unwrap_or(0), 200))
+            }
+            "check_sum" => {
+                let one = self.checking(id()?)?;
+                one.check.promise(&given::<String>(args, "sum")?)?;
+                self.tell_check(&one.check);
+                value(one.check.view())
+            }
+            "check_stop" => {
+                let one = self.checking(id()?)?;
+                check::stop(&one.check);
+                self.tell_check(&one.check);
+                Ok(Value::Null)
+            }
+            "check_forget" => {
+                let id = id()?;
+                if !self.checking(id)?.check.state().is_over() {
+                    return Err("Stop it first.".into());
+                }
+                self.checks.lock().unwrap().remove(&id);
+                self.tell(&Happened::CheckGone { id });
                 Ok(Value::Null)
             }
             "jobs" => value(self.store.jobs()?.into_iter().map(|j| self.view_of(j)).collect::<Result<Vec<_>, _>>()?),
@@ -333,6 +392,65 @@ impl Engine {
         *self.settings.lock().unwrap() = new.clone();
         self.tell(&Happened::Settings { settings: new.clone() });
         value(new)
+    }
+
+    // Checks
+
+    fn checks(&self) -> Vec<Arc<Checking>> {
+        self.checks.lock().unwrap().values().cloned().collect()
+    }
+
+    fn checking(&self, id: i64) -> Result<Arc<Checking>, String> {
+        self.checks.lock().unwrap().get(&id).cloned().ok_or(format!("There is no check {id}."))
+    }
+
+    fn tell_check(&self, check: &Check) {
+        self.tell(&Happened::Check { check: Box::new(check.view()) });
+    }
+
+    fn check_new(&self, question: Question) -> Result<check::View, String> {
+        let check = Arc::new(Check::new(self.next_check.fetch_add(1, Ordering::Relaxed), question)?);
+        let claims = claims(check.volumes());
+        let one = Arc::new(Checking { check: check.clone(), claims, thread: Mutex::default() });
+        self.checks.lock().unwrap().insert(check.id, one);
+        self.tell_check(&check);
+        self.wake();
+        Ok(check.view())
+    }
+
+    /// Starts the checks for whose disks it is time. Copies go first.
+    fn start_checks(&self) -> Result<(), String> {
+        for one in self.checks().into_iter().filter(|c| c.check.state() == check::State::Queued) {
+            if self.ending.load(Ordering::Relaxed) || !self.has_room_for(&one.claims) {
+                continue;
+            }
+            let Some(me) = self.me.upgrade() else { return Ok(()) };
+            let mut thread = one.thread.lock().unwrap();
+            if thread.is_some() {
+                continue;
+            }
+            let check = one.check.clone();
+            let work = move || {
+                platform::stay_awake(true);
+                check.run();
+                platform::stay_awake(false);
+                me.tell_check(&check);
+                me.wake();
+            };
+            let name = format!("check {}", one.check.id);
+            *thread = Some(std::thread::Builder::new().name(name).spawn(work).map_err(|e| e.to_string())?);
+        }
+        Ok(())
+    }
+
+    /// Whether the disks have time for one more.
+    fn has_room_for(&self, wanted: &[(String, bool)]) -> bool {
+        let running = self.running.lock().unwrap();
+        let checks = self.checks();
+        let checks = checks.iter().filter(|c| c.runs());
+        let others: Vec<&[(String, bool)]> =
+            running.values().map(|r| r.claims.as_slice()).chain(checks.map(|c| c.claims.as_slice())).collect();
+        fits(wanted, &others)
     }
 
     /// Looks at the wish of the user before anything is written: whether it is possible at all, and what it is about.
@@ -595,17 +713,13 @@ impl Engine {
             if self.ending.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let wanted = claims(&job);
-            {
-                let running = self.running.lock().unwrap();
-                let others: Vec<&[(String, bool)]> = running.values().map(|r| r.claims.as_slice()).collect();
-                if running.contains_key(&job.id) || !fits(&wanted, &others) {
-                    continue;
-                }
+            let wanted = claims(job.roots.iter().map(|r| &r.from.volume).chain([&job.target.volume]));
+            if self.running(job.id).is_some() || !self.has_room_for(&wanted) {
+                continue;
             }
             self.launch(job, wanted)?;
         }
-        Ok(())
+        self.start_checks()
     }
 
     fn launch(&self, job: Job, claims: Vec<(String, bool)>) -> Result<(), String> {
@@ -730,6 +844,11 @@ impl Engine {
         self.ending.store(true, Ordering::SeqCst);
         let running: Vec<Arc<Running>> = self.running.lock().unwrap().values().cloned().collect();
         running.iter().for_each(|r| r.live.control.want(Wish::Quit));
+        let checks = self.checks();
+        checks.iter().for_each(|c| check::stop(&c.check));
+        for thread in checks.iter().filter_map(|c| c.thread.lock().unwrap().take()) {
+            let _ = thread.join();
+        }
         for r in running {
             let thread = r.thread.lock().unwrap().take();
             if let Some(thread) = thread {
@@ -742,7 +861,7 @@ impl Engine {
 }
 
 /// Milliseconds since 1970, as everybody but Windows counts.
-fn people(ticks: u64) -> i64 {
+pub(crate) fn people(ticks: u64) -> i64 {
     ticks as i64 / 10_000 - 11_644_473_600_000
 }
 
@@ -782,8 +901,13 @@ fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
             }
             me.tell_job(*id);
         }
+        let checks: Vec<_> = me.checks().into_iter().filter(|c| c.runs()).collect();
+        for one in &checks {
+            one.check.look();
+            me.tell_check(&one.check);
+        }
         drop(me);
-        woken = if !running.is_empty() {
+        woken = if !running.is_empty() || !checks.is_empty() {
             kicked.recv_timeout(BEAT).is_ok()
         } else if waits {
             kicked.recv_timeout(LOOK).is_ok()

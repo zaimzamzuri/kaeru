@@ -226,12 +226,17 @@ fn gone(result: io::Result<()>) -> io::Result<()> {
 /// Where Explorer looks for the entries of its menu, for this user only.
 pub const CLASSES: &str = r"Software\Classes";
 
-/// An entry in the menu of a folder and of the empty place inside one, or no longer. `below` is `CLASSES`, except in tests.
-pub fn folder_menu(below: &str, id: &str, entry: Option<(&str, &Path, &str)>) -> io::Result<()> {
+/// What was clicked with the right mouse button: a folder, the empty place inside one, or a drive.
+pub const FOLDERS: &[&str] = &["Directory", r"Directory\Background", "Drive"];
+/// Any file.
+pub const FILES: &[&str] = &["*"];
+
+/// An entry in the menu of these things, or no longer. `below` is `CLASSES`, except in tests.
+pub fn menu(below: &str, places: &[&str], id: &str, entry: Option<(&str, &Path, &str)>) -> io::Result<()> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
-    // Explorer puts the folder in the place of %V, whichever of the two was clicked.
-    for place in [r"Directory\shell", r"Directory\Background\shell", r"Drive\shell"] {
-        let key = format!(r"{below}\{place}\{id}");
+    // Explorer puts the path in the place of %V, whichever of them was clicked.
+    for place in places {
+        let key = format!(r"{below}\{place}\shell\{id}");
         match entry {
             Some((title, program, argument)) => {
                 let (menu, _) = user.create_subkey(&key)?;
@@ -246,8 +251,9 @@ pub fn folder_menu(below: &str, id: &str, entry: Option<(&str, &Path, &str)>) ->
     Ok(())
 }
 
-pub fn has_folder_menu(below: &str, id: &str) -> bool {
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey(format!(r"{below}\Directory\Background\shell\{id}")).is_ok()
+pub fn has_menu(below: &str, places: &[&str], id: &str) -> bool {
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    places.iter().all(|place| user.open_subkey(format!(r"{below}\{place}\shell\{id}")).is_ok())
 }
 
 #[cfg(test)]
@@ -274,18 +280,23 @@ mod tests {
         autostart(&run, "Kaeru", None).unwrap();
         assert_eq!(autostarts(&run, "Kaeru"), None);
         let program = Path::new(r"C:\Program Files\Kaeru\Kaeru.exe");
-        folder_menu(&below, "KaeruPaste", Some(("Paste with Kaeru", program, "--paste"))).unwrap();
-        assert!(has_folder_menu(&below, "KaeruPaste"));
+        menu(&below, FOLDERS, "KaeruPaste", Some(("Paste with Kaeru", program, "--paste"))).unwrap();
+        menu(&below, FILES, "KaeruCheck", Some(("Check with Kaeru", program, "--check"))).unwrap();
+        assert!(has_menu(&below, FOLDERS, "KaeruPaste") && has_menu(&below, FILES, "KaeruCheck"));
         let user = RegKey::predef(HKEY_CURRENT_USER);
-        let command: String = user
-            .open_subkey(format!(r"{below}\Directory\Background\shell\KaeruPaste\command"))
-            .unwrap()
-            .get_value("")
-            .unwrap();
-        assert_eq!(command, r#""C:\Program Files\Kaeru\Kaeru.exe" --paste "%V""#);
-        folder_menu(&below, "KaeruPaste", None).unwrap();
-        folder_menu(&below, "KaeruPaste", None).unwrap();
-        assert!(!has_folder_menu(&below, "KaeruPaste"));
+        let command = |key: &str| -> String {
+            user.open_subkey(format!(r"{below}\{key}\command")).unwrap().get_value("").unwrap()
+        };
+        assert_eq!(
+            command(r"Directory\Background\shell\KaeruPaste"),
+            r#""C:\Program Files\Kaeru\Kaeru.exe" --paste "%V""#
+        );
+        assert_eq!(command(r"*\shell\KaeruCheck"), r#""C:\Program Files\Kaeru\Kaeru.exe" --check "%V""#);
+        for _ in 0..2 {
+            menu(&below, FOLDERS, "KaeruPaste", None).unwrap();
+            menu(&below, FILES, "KaeruCheck", None).unwrap();
+        }
+        assert!(!has_menu(&below, FOLDERS, "KaeruPaste") && !has_menu(&below, FILES, "KaeruCheck"));
         user.delete_subkey_all(&below).unwrap();
     }
 }

@@ -1,20 +1,24 @@
-import { ArrowLeftRight, Settings as Gear } from "lucide-react";
+import { ArrowLeftRight, Settings as Gear, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ask, hear } from "./bridge";
+import { ask, firstPage, hear } from "./bridge";
+import { Checks } from "./Check";
 import { Detail } from "./Detail";
 import { isAtWork, needsYou } from "./format";
 import { Frog } from "./Frog";
 import { NewCopy, type Wish } from "./NewCopy";
 import { Settings } from "./Settings";
 import { Transfers } from "./Transfers";
-import type { Job, Settings as Wishes } from "./types";
+import type { Check, Job, Settings as Wishes } from "./types";
 
-export type Page = { name: "transfers" } | { name: "job"; id: number } | { name: "settings" };
+type Name = "transfers" | "check" | "settings";
+export type Page = { name: Name } | { name: "job"; id: number };
+const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["check", "Check", ShieldCheck], ["settings", "Settings", Gear]] as const;
 /** Runs something the user asked for, and says so if it does not work. */
 export type Try = (work: () => Promise<unknown>) => Promise<boolean>;
 
 export function App() {
   const [jobs, setJobs] = useState<Map<number, Job> | null>(null);
+  const [checks, setChecks] = useState<Map<number, Check>>(new Map());
   const [settings, setSettings] = useState<Wishes | null>(null);
   const [page, setPage] = useState<Page>({ name: "transfers" });
   const [wish, setWish] = useState<Wish | null>(null);
@@ -22,6 +26,8 @@ export function App() {
   const [away, setAway] = useState<string | null>(null);
   const [wrong, setWrong] = useState<string | null>(null);
   const said = useRef(0);
+  /** A page that wants dropped files for itself. */
+  const drop = useRef<((paths: string[]) => void) | null>(null);
 
   const attempt: Try = useCallback(async (work) => {
     try {
@@ -37,8 +43,9 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
-      const [all, wishes] = await Promise.all([ask<Job[]>("jobs"), ask<Wishes>("settings")]);
+      const [all, seen, wishes] = await Promise.all([ask<Job[]>("jobs"), ask<Check[]>("checks"), ask<Wishes>("settings")]);
       setJobs(new Map(all.map((j) => [j.id, j])));
+      setChecks(new Map(seen.map((c) => [c.id, c])));
       setSettings(wishes);
       setAway(null);
     } catch (e) {
@@ -49,16 +56,22 @@ export function App() {
   useEffect(() => {
     let leave = () => {};
     let gone = false;
+    const show = (page: string | null) => PAGES.some(([name]) => name === page) && setPage({ name: page as Name });
+    void firstPage().then(show, () => {});
     void hear((e) => {
       if (e.event === "job") setJobs((all) => new Map(all).set(e.job.id, e.job));
       else if (e.event === "gone") setJobs((all) => new Map([...(all ?? [])].filter(([id]) => id !== e.id)));
+      else if (e.event === "check") setChecks((all) => new Map(all).set(e.check.id, e.check));
+      else if (e.event === "check_gone") setChecks((all) => new Map([...all].filter(([id]) => id !== e.id)));
+      else if (e.event === "show") show(e.page);
       else if (e.event === "settings") setSettings(e.settings);
       else if (e.event === "afresh") void load();
       else if (e.event === "link") e.up ? void load() : setAway(e.why ?? "Kaeru's service has ended.");
       else if (e.event === "over") setOver(e.on);
       else if (e.event === "drop") {
         setOver(false);
-        setWish((w) => ({ sources: [...new Set([...(w?.sources ?? []), ...e.paths])], target: w?.target ?? null, work: w?.work ?? "copy" }));
+        if (drop.current) drop.current(e.paths);
+        else setWish((w) => ({ sources: [...new Set([...(w?.sources ?? []), ...e.paths])], target: w?.target ?? null, work: w?.work ?? "copy" }));
       }
     }).then((stop) => {
       if (gone) stop();
@@ -78,7 +91,8 @@ export function App() {
   const job = page.name === "job" ? jobs?.get(page.id) : undefined;
   const waits = all.filter((j) => j.state === "waiting_answer").length;
   const mood = all.some(needsYou) ? "asks" : all.some((j) => isAtWork(j.state)) ? "awake" : "asleep";
-  const go = (name: "transfers" | "settings") => () => setPage({ name } as Page);
+  const go = (name: Name) => () => setPage({ name });
+  const here = page.name === "job" ? "transfers" : page.name;
   return (
     <div className="app">
       <nav className="rail" aria-label="Kaeru">
@@ -86,15 +100,13 @@ export function App() {
           <Frog mood={mood === "asleep" ? "awake" : mood} width={44} />
           <b>Kaeru</b>
         </div>
-        <button aria-current={page.name !== "settings" ? "page" : undefined} onClick={go("transfers")}>
-          <ArrowLeftRight size={20} />
-          Transfers
-          {waits > 0 && <em aria-label={`${waits} need your answer`}>{waits}</em>}
-        </button>
-        <button aria-current={page.name === "settings" ? "page" : undefined} onClick={go("settings")}>
-          <Gear size={20} />
-          Settings
-        </button>
+        {PAGES.map(([name, title, Icon]) => (
+          <button key={name} aria-current={here === name ? "page" : undefined} onClick={go(name)}>
+            <Icon size={20} />
+            {title}
+            {name === "transfers" && waits > 0 && <em aria-label={`${waits} need your answer`}>{waits}</em>}
+          </button>
+        ))}
       </nav>
       <main>
         {away !== null ? (
@@ -106,6 +118,8 @@ export function App() {
           </div>
         ) : !jobs || !settings ? null : page.name === "settings" ? (
           <Settings settings={settings} attempt={attempt} />
+        ) : page.name === "check" ? (
+          <Checks checks={[...checks.values()]} attempt={attempt} drop={drop} />
         ) : page.name === "job" && job ? (
           <Detail job={job} attempt={attempt} back={go("transfers")} />
         ) : (
@@ -118,7 +132,7 @@ export function App() {
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />
-          <b>Let go to copy</b>
+          <b>{page.name === "check" ? "Let go to check" : "Let go to copy"}</b>
         </div>
       )}
       <div className="toast" role="alert" hidden={!wrong}>

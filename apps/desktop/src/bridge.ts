@@ -12,5 +12,6 @@ export const choose = (what: "files" | "folder") => tauri.core.invoke<string[]>(
 export const clipboard = () => tauri.core.invoke<{ files: string[]; cut: boolean }>("clipboard");
 export const system = () => tauri.core.invoke<System>("system");
 export const setSystem = (name: "autostart" | "menu", on: boolean) => tauri.core.invoke<System>("set_system", { name, on });
+export const firstPage = () => tauri.core.invoke<string | null>("first_page");
 export const openFolder = (path: string) => tauri.core.invoke<null>("open_folder", { path });
 export const hear = (what: (e: Happened) => void) => tauri.event.listen("kaeru", (e) => what(e.payload));

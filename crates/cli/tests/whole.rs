@@ -90,9 +90,9 @@ fn a_copy_goes_on_after_the_service_was_killed() {
     let place = Place::new();
     let data = bytes(200 << 20);
     std::fs::write(place.at("from/large.bin"), &data).unwrap();
-    let new = place.lines(&["copy", "from/large.bin", "to", "--limit", "40", "--detach", "--json"]);
-    assert_eq!(new[0]["options"]["limit"], 40);
-    // A point is noted at least every three seconds.
+    let new = place.lines(&["copy", "from/large.bin", "to", "--limit", "25", "--detach", "--json"]);
+    assert_eq!(new[0]["options"]["limit"], 25);
+    // It takes eight seconds, and a point is noted at least every three.
     std::thread::sleep(Duration::from_millis(4_200));
     let service = place.number_of_the_service().expect("it runs");
     assert!(Command::new("taskkill").args(["/F", "/PID", &service.to_string()]).output().unwrap().status.success());
@@ -108,6 +108,37 @@ fn a_copy_goes_on_after_the_service_was_killed() {
     let shown = place.kaeru(&["show", "1"]);
     let shown = String::from_utf8_lossy(&shown.stdout);
     assert!(shown.contains("did not have to be copied again") && shown.contains("ended suddenly"), "{shown}");
+}
+
+#[test]
+fn sums_and_two_folders() {
+    let place = Place::new();
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    std::fs::write(place.at("from/abc"), "abc").unwrap();
+    std::fs::write(place.at("from/other"), "other").unwrap();
+    let said = |words: &[&str], code: i32| {
+        let out = place.kaeru(words);
+        let (text, wrong) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(code), "{words:?}: {text}{wrong}");
+        text.replace("\r\n", "\n") + &wrong
+    };
+    assert_eq!(said(&["hash", "from\\abc"], 0), format!("{ABC}  abc\n"));
+    assert!(said(&["hash", "from\\abc", "--sum", ABC], 0).starts_with("matches"));
+    assert!(said(&["hash", "from\\other", "--sum", ABC], 3).starts_with("DOES NOT MATCH"));
+    // What it writes is a list that it can check.
+    let list = said(&["hash", "from"], 0);
+    std::fs::write(place.at("SHA256SUMS"), &list).unwrap();
+    assert_eq!(said(&["hash", "SHA256SUMS"], 0).matches("matches").count(), 2);
+    std::fs::write(place.at("from/other"), "changed").unwrap();
+    assert!(said(&["hash", "SHA256SUMS"], 3).contains("DOES NOT MATCH   from/other"));
+    assert!(said(&["compare", "from", "to"], 3).contains("only in the first    abc"));
+    assert_eq!(said(&["copy", "from\\abc", "from\\other", "to"], 0).matches("2 files").count(), 1);
+    assert!(said(&["compare", "from", "to"], 0).starts_with("2 the same, 0 not"));
+    let last = place.lines(&["compare", "from", "to", "--content", "--json"]).pop().unwrap();
+    assert_eq!((&last["summary"]["counts"]["same"], &last["summary"]["state"]), (&2.into(), &"done".into()));
+    said(&["hash"], 2);
+    said(&["compare", "from"], 2);
+    said(&["hash", "none"], 1);
 }
 
 #[test]

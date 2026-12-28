@@ -19,7 +19,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 use tokio::sync::{Mutex, Notify};
 
 pub const NAME: &str = "Kaeru";
-const MENU: &str = "KaeruPaste";
+const PASTE: &str = "KaeruPaste";
+const CHECK: &str = "KaeruCheck";
 
 /// The way to the service. None: it is not there right now.
 #[derive(Default)]
@@ -83,10 +84,24 @@ fn system(home: State<'_, Home>) -> Result<Value, String> {
     let ours = start_command(&this_program()?);
     Ok(json!({
         "autostart": platform::autostarts(platform::RUN, NAME).is_some_and(|c| c == ours),
-        "menu": platform::has_folder_menu(platform::CLASSES, MENU),
+        "menu": platform::has_menu(platform::CLASSES, platform::FOLDERS, PASTE)
+            && platform::has_menu(platform::CLASSES, platform::FILES, CHECK),
         "version": engine::VERSION,
         "data": home.data,
     }))
+}
+
+/// The entries in Explorer's menu, or none of them any more.
+fn menus(program: Option<&Path>) -> std::io::Result<()> {
+    let entry = |title, argument| program.map(|p| (title, p, argument));
+    platform::menu(platform::CLASSES, platform::FOLDERS, PASTE, entry("Paste with Kaeru", "--paste"))?;
+    platform::menu(platform::CLASSES, platform::FILES, CHECK, entry("Check with Kaeru", "--check"))
+}
+
+/// The page that somebody wanted to see before there was a window to say so.
+#[tauri::command]
+fn first_page(shell: State<'_, Arc<Shell>>) -> Option<String> {
+    shell.page.lock().unwrap().take()
 }
 
 #[tauri::command]
@@ -94,9 +109,7 @@ fn set_system(home: State<'_, Home>, name: String, on: bool) -> Result<Value, St
     let program = this_program()?;
     match name.as_str() {
         "autostart" => platform::autostart(platform::RUN, NAME, on.then(|| start_command(&program)).as_deref()),
-        "menu" => {
-            platform::folder_menu(platform::CLASSES, MENU, on.then_some(("Paste with Kaeru", &*program, "--paste")))
-        }
+        "menu" => menus(on.then_some(&*program)),
         _ => return Err(format!("Kaeru does not know \"{name}\".")),
     }
     .map_err(|e| e.to_string())?;
@@ -115,6 +128,7 @@ fn open_folder(path: PathBuf) -> Result<(), String> {
 struct Wishes {
     background: bool,
     paste: Option<PathBuf>,
+    check: Option<PathBuf>,
     clean_up: bool,
 }
 
@@ -130,9 +144,10 @@ impl Wishes {
                     // Explorer writes a whole drive as "C:\", and the last two letters of that mean something else here.
                     out.paste = Some(folder.strip_suffix('"').map_or(folder.clone(), |f| format!("{f}\\")).into());
                 }
+                "--check" => out.check = Some(args.next().ok_or("After --check comes a file.")?.into()),
                 other => {
                     return Err(format!(
-                        "Kaeru does not know {other}. There are --background, --paste FOLDER and --clean-up."
+                        "Kaeru does not know {other}. There are --background, --paste FOLDER, --check FILE and --clean-up."
                     ));
                 }
             }
@@ -151,6 +166,19 @@ async fn paste(client: &Client, folder: &Path) -> Result<(), String> {
     let new =
         json!({ "work": if cut { "move" } else { "copy" }, "sources": files, "target": folder, "options": options });
     client.call("create", new).await.map(drop)
+}
+
+/// Does what was asked for in Explorer, and says which page shows it.
+async fn grant(client: &Client, wishes: &Wishes) -> Result<Option<&'static str>, String> {
+    if let Some(folder) = &wishes.paste {
+        paste(client, folder).await?;
+        return Ok(Some("transfers"));
+    }
+    if let Some(file) = &wishes.check {
+        client.call("check", json!({ "what": "files", "files": [file] })).await?;
+        return Ok(Some("check"));
+    }
+    Ok(None)
 }
 
 /// Keeps the way to the service open and tells everybody what happens there. It starts the service again if it ended.
@@ -178,10 +206,17 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                 shell.jobs(&app, &client.call("jobs", json!({})).await.unwrap_or_default());
                 while let Some(event) = events.recv().await {
                     match event["event"].as_str() {
-                        Some("show") => shell::bring(&app),
+                        Some("show") => {
+                            let page = event["page"].as_str().map(String::from);
+                            if app.get_webview_window("main").is_none() {
+                                *shell.page.lock().unwrap() = page;
+                            }
+                            shell::bring(&app);
+                        }
                         Some("settings") => shell.settings(&app, &event["settings"]),
                         Some("job") => shell.job(&app, &event["job"]),
                         Some("gone") => shell.gone(&app, event["id"].as_i64().unwrap_or(0)),
+                        Some("check") => shell.check(&app, &event["check"]),
                         Some("afresh") => shell.jobs(&app, &client.call("jobs", json!({})).await.unwrap_or_default()),
                         _ => {}
                     }
@@ -202,11 +237,9 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
 /// Another Kaeru is open already. It gets the wish of the user, and this one ends.
 async fn hand_over(home: &Home, wishes: &Wishes) -> Result<(), String> {
     let (client, _events) = Client::connect_or_start(home, engine::VERSION).await?;
-    if let Some(folder) = &wishes.paste {
-        paste(&client, folder).await?;
-    }
+    let page = grant(&client, wishes).await?;
     if !wishes.background {
-        client.call("show", json!({})).await?;
+        client.call("show", json!({ "page": page })).await?;
     }
     Ok(())
 }
@@ -214,7 +247,7 @@ async fn hand_over(home: &Home, wishes: &Wishes) -> Result<(), String> {
 /// For whoever removes Kaeru: takes back what it has put into Windows.
 fn clean_up() -> Result<(), String> {
     platform::autostart(platform::RUN, NAME, None).map_err(|e| e.to_string())?;
-    platform::folder_menu(platform::CLASSES, MENU, None).map_err(|e| e.to_string())
+    menus(None).map_err(|e| e.to_string())
 }
 
 fn start() -> Result<i32, String> {
@@ -240,17 +273,21 @@ fn start() -> Result<i32, String> {
         .manage(link.clone())
         .manage(shell.clone())
         .manage(home.clone())
-        .invoke_handler(tauri::generate_handler![ask, choose, clipboard, system, set_system, open_folder])
+        .invoke_handler(tauri::generate_handler![ask, choose, clipboard, system, set_system, open_folder, first_page])
         .on_menu_event(|app, event| shell::chosen(app, event.id().as_ref()))
         .build(tauri::generate_context!())
         .map_err(|e| format!("The window could not be prepared: {e}"))?;
     let handle = app.handle().clone();
     runtime.spawn(stay_linked(handle.clone(), home, link.clone()));
-    if let Some(folder) = wishes.paste {
+    let background = wishes.background;
+    if wishes.check.is_some() {
+        *shell.page.lock().unwrap() = Some("check".into());
+    }
+    if wishes.paste.is_some() || wishes.check.is_some() {
         let link = link.clone();
         runtime.spawn(async move {
             let done = match link.client().await {
-                Ok(client) => paste(&client, &folder).await,
+                Ok(client) => grant(&client, &wishes).await,
                 Err(e) => Err(e),
             };
             if let Err(e) = done {
@@ -263,7 +300,7 @@ fn start() -> Result<i32, String> {
             if let Err(e) = tray::make(app) {
                 eprintln!("the icon beside the clock could not be made: {e}");
             }
-            if !wishes.background {
+            if !background {
                 shell::bring(app);
             }
         }
@@ -305,7 +342,8 @@ mod tests {
         for (written, meant) in [("E:\"", r"E:\"), (r"E:\a b", r"E:\a b")] {
             assert_eq!(read(&["--paste", written]).unwrap().paste, Some(PathBuf::from(meant)));
         }
-        assert!(read(&["--paste"]).is_err() && read(&["--fly"]).is_err());
+        assert_eq!(read(&["--check", r"E:\a b.gguf"]).unwrap().check, Some(PathBuf::from(r"E:\a b.gguf")));
+        assert!(read(&["--paste"]).is_err() && read(&["--check"]).is_err() && read(&["--fly"]).is_err());
         assert_eq!(start_command(Path::new(r"C:\a b\Kaeru.exe")), r#""C:\a b\Kaeru.exe" --background"#);
     }
 }

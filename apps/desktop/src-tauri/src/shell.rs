@@ -62,6 +62,8 @@ pub struct Shell {
     data: PathBuf,
     kept: Mutex<Kept>,
     jobs: Mutex<BTreeMap<i64, Brief>>,
+    /// The page with which the next window begins.
+    pub page: Mutex<Option<String>>,
     theme: Mutex<String>,
     notify: AtomicBool,
     pub ending: AtomicBool,
@@ -106,6 +108,33 @@ fn news(before: Option<&Brief>, now: &Brief) -> Option<(&'static str, String)> {
     Some((title, format!("{} to {place}", now.name)))
 }
 
+/// What is said about a check that is over, if the window is closed.
+fn verdict(check: &Value) -> Option<(&'static str, String)> {
+    let count = |kind: &str| check["counts"][kind].as_u64().unwrap_or(0);
+    let last = |path: &Value| {
+        let path = path.as_str().unwrap_or_default();
+        Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().into_owned())
+    };
+    let files = check["files"].as_array().map_or(0, Vec::len);
+    let name = match files {
+        0 => format!("{} and {}", last(&check["first"]), last(&check["second"])),
+        1 => last(&check["files"][0]),
+        n => format!("{} and {} more", last(&check["files"][0]), n - 1),
+    };
+    let title = match check["state"].as_str()? {
+        "failed" => "A check could not go on",
+        "done" if files == 0 => {
+            let other = ["different", "only_first", "only_second", "unread"].iter().any(|k| count(k) > 0);
+            if other { "The folders are different" } else { "The folders are the same" }
+        }
+        "done" if count("wrong") + count("missing") + count("unread") > 0 => "Something is not as it should be",
+        "done" if count("match") > 0 => "It matches",
+        "done" => "The sums are there",
+        _ => return None,
+    };
+    Some((title, name))
+}
+
 impl Shell {
     pub fn new(data: &Path) -> Shell {
         let kept = std::fs::read(data.join("window.json"))
@@ -116,6 +145,7 @@ impl Shell {
             data: data.into(),
             kept: Mutex::new(kept),
             jobs: Mutex::default(),
+            page: Mutex::default(),
             theme: Mutex::new("system".into()),
             notify: AtomicBool::new(true),
             ending: AtomicBool::new(false),
@@ -160,6 +190,16 @@ impl Shell {
         let before = self.jobs.lock().unwrap().insert(id, now.clone());
         self.show(app);
         if let Some((title, text)) = news(before.as_ref(), &now)
+            && self.notify.load(Ordering::Relaxed)
+            && app.get_webview_window(WINDOW).is_none()
+        {
+            tray::say(app, title, &text);
+        }
+    }
+
+    /// A check says something. Only its end is worth a message, and it comes once.
+    pub fn check(&self, app: &AppHandle, check: &Value) {
+        if let Some((title, text)) = verdict(check)
             && self.notify.load(Ordering::Relaxed)
             && app.get_webview_window(WINDOW).is_none()
         {
@@ -333,5 +373,19 @@ mod tests {
         assert_eq!(news(None, &done), None);
         assert_eq!(news(Some(&runs), &brief("paused")), None, "the user did that");
         assert!(news(Some(&runs), &brief("waiting_answer")).is_some());
+    }
+
+    #[test]
+    fn a_check_is_only_worth_a_message_when_it_is_over() {
+        let check =
+            |state: &str, counts: Value| json!({ "state": state, "files": [r"E:\a\film.mkv"], "counts": counts });
+        assert_eq!(verdict(&check("running", json!({}))), None);
+        assert_eq!(verdict(&check("done", json!({ "match": 1 }))), Some(("It matches", "film.mkv".into())));
+        assert_eq!(
+            verdict(&check("done", json!({ "match": 1, "wrong": 1 }))).unwrap().0,
+            "Something is not as it should be"
+        );
+        let two = json!({ "state": "done", "first": r"E:\a", "second": r"F:\", "counts": { "same": 3 } });
+        assert_eq!(verdict(&two), Some(("The folders are the same", r"a and F:\".into())));
     }
 }
