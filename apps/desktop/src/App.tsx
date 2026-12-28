@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Settings as Gear, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, Settings as Gear, ShieldCheck, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ask, firstPage, hear } from "./bridge";
 import { Checks } from "./Check";
@@ -7,18 +7,21 @@ import { isAtWork, needsYou } from "./format";
 import { Frog } from "./Frog";
 import { NewCopy, type Wish } from "./NewCopy";
 import { Settings } from "./Settings";
+import { type Tool, Tools } from "./Tools";
 import { Transfers } from "./Transfers";
-import type { Check, Job, Settings as Wishes } from "./types";
+import type { Check, Job, Settings as Wishes, Who } from "./types";
 
-type Name = "transfers" | "check" | "settings";
+type Name = "transfers" | "check" | "tools" | "settings";
 export type Page = { name: Name } | { name: "job"; id: number };
-const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["check", "Check", ShieldCheck], ["settings", "Settings", Gear]] as const;
+const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["check", "Check", ShieldCheck], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
 /** Runs something the user asked for, and says so if it does not work. */
 export type Try = (work: () => Promise<unknown>) => Promise<boolean>;
 
 export function App() {
   const [jobs, setJobs] = useState<Map<number, Job> | null>(null);
   const [checks, setChecks] = useState<Map<number, Check>>(new Map());
+  const [who, setWho] = useState<Who | null>(null);
+  const [tool, setTool] = useState<Tool>("in_use");
   const [settings, setSettings] = useState<Wishes | null>(null);
   const [page, setPage] = useState<Page>({ name: "transfers" });
   const [wish, setWish] = useState<Wish | null>(null);
@@ -43,9 +46,10 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
-      const [all, seen, wishes] = await Promise.all([ask<Job[]>("jobs"), ask<Check[]>("checks"), ask<Wishes>("settings")]);
+      const [all, seen, who, wishes] = await Promise.all([ask<Job[]>("jobs"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings")]);
       setJobs(new Map(all.map((j) => [j.id, j])));
       setChecks(new Map(seen.map((c) => [c.id, c])));
+      setWho(who);
       setSettings(wishes);
       setAway(null);
     } catch (e) {
@@ -56,13 +60,17 @@ export function App() {
   useEffect(() => {
     let leave = () => {};
     let gone = false;
-    const show = (page: string | null) => PAGES.some(([name]) => name === page) && setPage({ name: page as Name });
+    const show = (page: string | null) => {
+      if (page === "tools") setTool("in_use");
+      if (PAGES.some(([name]) => name === page)) setPage({ name: page as Name });
+    };
     void firstPage().then(show, () => {});
     void hear((e) => {
       if (e.event === "job") setJobs((all) => new Map(all).set(e.job.id, e.job));
       else if (e.event === "gone") setJobs((all) => new Map([...(all ?? [])].filter(([id]) => id !== e.id)));
       else if (e.event === "check") setChecks((all) => new Map(all).set(e.check.id, e.check));
       else if (e.event === "check_gone") setChecks((all) => new Map([...all].filter(([id]) => id !== e.id)));
+      else if (e.event === "who") setWho((w) => (w && w.id > e.who.id ? w : e.who));
       else if (e.event === "show") show(e.page);
       else if (e.event === "settings") setSettings(e.settings);
       else if (e.event === "afresh") void load();
@@ -120,8 +128,10 @@ export function App() {
           <Settings settings={settings} attempt={attempt} />
         ) : page.name === "check" ? (
           <Checks checks={[...checks.values()]} attempt={attempt} drop={drop} />
+        ) : page.name === "tools" ? (
+          <Tools tool={tool} pick={setTool} who={who} attempt={attempt} drop={drop} />
         ) : page.name === "job" && job ? (
-          <Detail job={job} attempt={attempt} back={go("transfers")} />
+          <Detail job={job} attempt={attempt} back={go("transfers")} look={(paths) => attempt(async () => { await ask("who", { paths }); setTool("in_use"); setPage({ name: "tools" }); })} />
         ) : (
           <Transfers jobs={all} attempt={attempt} open={(id) => setPage({ name: "job", id })} start={(w) => setWish(w)} />
         )}
@@ -132,7 +142,7 @@ export function App() {
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />
-          <b>{page.name === "check" ? "Let go to check" : "Let go to copy"}</b>
+          <b>{page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : "Let go to copy"}</b>
         </div>
       )}
       <div className="toast" role="alert" hidden={!wrong}>

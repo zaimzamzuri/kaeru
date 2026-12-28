@@ -111,6 +111,29 @@ fn a_copy_goes_on_after_the_service_was_killed() {
 }
 
 #[test]
+fn who_uses_a_file() {
+    let place = Place::new();
+    std::fs::write(place.at("from/a.txt"), "a").unwrap();
+    let who = || {
+        let out = place.kaeru(&["who", "from", "--json"]);
+        (out.status.code(), serde_json::from_slice::<Value>(&out.stdout).unwrap())
+    };
+    let (code, view) = who();
+    assert_eq!((code, &view["holders"]), (Some(0), &serde_json::json!([])));
+    let held = std::fs::File::open(place.at("from/a.txt")).unwrap();
+    let (code, view) = who();
+    assert_eq!((code, &view["holders"][0]["pid"]), (Some(3), &std::process::id().into()), "{view:#}");
+    let said = String::from_utf8(place.kaeru(&["who", "from"]).stdout).unwrap();
+    assert!(said.contains(r"from\a.txt") && said.contains("It has no window"), "{said}");
+    drop(held);
+    // Only what is refused before Windows is asked.
+    assert_eq!(place.kaeru(&["eject"]).status.code(), Some(2));
+    assert_eq!(place.kaeru(&["eject", "C:"]).status.code(), Some(1));
+    assert!(place.kaeru(&["drives"]).status.success());
+    place.kaeru(&["quit"]);
+}
+
+#[test]
 fn sums_and_two_folders() {
     let place = Place::new();
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";

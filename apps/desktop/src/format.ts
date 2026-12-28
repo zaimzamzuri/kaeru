@@ -1,4 +1,4 @@
-import type { Check, Job, State } from "./types";
+import type { Check, Drive, Ejected, Holder, Job, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -62,6 +62,42 @@ export function verdict(c: Check): { mood: "happy" | "asks" | "awake" | "asleep"
   if (c.promised > 0 && n("match") === 0) return said("asks", "None of these files has this sum", took);
   if (n("match") > 0) return said("happy", c.all.files === 1 ? "It matches" : n("sum") === 0 ? `All ${files(n("match"))} match` : are(n("match"), "It matches", "match"), took);
   return said("happy", `${files(c.all.files)} read`, took);
+}
+
+/** What a search for programs says. */
+export function whoSays(w: Who): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
+  const n = w.holders.length;
+  const title = n === 0 ? "" : n === 1 ? `${w.holders[0].name} uses it` : `${n} programs use it`;
+  const about = w.looked > 0 ? `${files(w.looked)} looked at` : "";
+  switch (w.state) {
+    case "looking": return { mood: "awake", title: title || "Looks who uses it", about };
+    case "stopped": return { mood: "asleep", title: title || "Stopped before the end", about };
+    case "failed": return { mood: "asks", title: "It could not look", about: w.reason };
+    case "done": return n > 0 ? { mood: "asks", title, about } : { mood: "happy", title: "No program was found that uses it", about };
+  }
+}
+
+/** What to do about a program that holds something. */
+export function helps(h: Holder): string {
+  switch (h.kind) {
+    case "explorer": return "Close the windows of Explorer that show this folder.";
+    case "mine": return "This is Kaeru itself. Pause the copy in Transfers.";
+    case "service": return "A service. It lets go by itself most of the time, so wait a moment and look again.";
+    case "system": return "A part of Windows, or a program of an administrator. Kaeru leaves it alone.";
+    case "app": return h.window ? "Close it, and save your work there first." : "It has no window. Its own menu or the place where it was started can end it.";
+  }
+}
+
+export const driveName = (d: Drive) => `${drive(d.root)}${d.label && ` ${d.label}`}`;
+export const driveKind = (d: Drive) => `${d.usb ? "USB, " : ""}${d.spins === null ? "" : d.spins ? "hard disk, " : "SSD, "}${d.format}`;
+
+export function ejectSays(e: Ejected, what: string): string {
+  switch (e.state) {
+    case "gone": return `${what} can be pulled out now.`;
+    case "still_there": return `Leave ${what} in for now. Windows has not let it go yet.`;
+    case "busy": return `Kaeru itself is copying there: ${names(e.jobs)}. It can pause for this, and goes on when the drive is back.`;
+    case "kept": return `Leave ${what} in for now. ${e.why}${e.by ? ` ${e.by.name === "System" ? "A part of Windows itself" : e.by.name} still uses it.` : ""}`;
+  }
 }
 
 export const isOver = (s: State) => s === "completed" || s === "problems" || s === "cancelled" || s === "failed";

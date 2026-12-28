@@ -147,6 +147,25 @@ input[type="text"]::placeholder { color: var(--soft); opacity: 1; }
 .low > div:nth-child(2) { flex: 1; min-width: 0; }
 .low p { color: var(--soft); margin-top: 3px; max-width: 62ch; }
 
+.holders { margin-top: 14px; }
+.holder { display: flex; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.holder > div:first-child { flex: 1; min-width: 0; }
+.holder b { font-weight: 600; overflow-wrap: anywhere; }
+.holder p { margin: 5px 0; }
+.holder ul li { font-size: 12.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.holder .quiet { padding: 0; }
+.holder .actions { align-content: flex-start; }
+.device { display: flex; align-items: center; gap: 16px; padding: 14px 18px; margin-bottom: 12px; }
+.device > svg { flex: none; color: var(--soft); }
+.device .on { flex: 1; min-width: 0; display: grid; gap: 14px; }
+.device .bar { margin: 7px 0 5px; }
+.device b { font-weight: 600; }
+.device[data-mood="good"] p { color: var(--word); font-weight: 600; }
+.device[data-mood="bad"] p { color: var(--bad); }
+.fixed { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+.fixed .device { margin: 0; }
+.none { color: var(--soft); padding: 6px 2px 12px; }
+
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 56px 24px; }
 .empty p { color: var(--soft); max-width: 46ch; margin-bottom: 14px; }
 .empty h2 { font-size: 22px; margin-top: 10px; }
@@ -214,5 +233,5 @@ td.actions button + button { margin-left: 6px; }
 .log li { display: flex; gap: 16px; }
 .log time { color: var(--soft); min-width: 76px; flex: none; }
 .only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media (max-width: 760px) { .app { grid-template-columns: 60px 1fr; } .rail { padding: 14px 8px; } .rail .logo b, .rail button { font-size: 0; } .rail .logo { padding: 0 0 14px; } .rail button { padding: 0 11px; position: relative; } .rail button em { position: absolute; right: 2px; top: 1px; } .page { padding: 18px 16px 40px; } .numbers .line { display: none; } .low { flex-wrap: wrap; } .low > div:nth-child(2) { flex-basis: 70%; } .pair { grid-template-columns: 1fr; } .check > header { flex-wrap: wrap; } .promise { grid-template-columns: 1fr; } .promise small { grid-column: 1; } }
+@media (max-width: 760px) { .app { grid-template-columns: 60px 1fr; } .rail { padding: 14px 8px; } .rail .logo b, .rail button { font-size: 0; } .rail .logo { padding: 0 0 14px; } .rail button { padding: 0 11px; position: relative; } .rail button em { position: absolute; right: 2px; top: 1px; } .page { padding: 18px 16px 40px; } .numbers .line { display: none; } .low { flex-wrap: wrap; } .low > div:nth-child(2) { flex-basis: 70%; } .pair { grid-template-columns: 1fr; } .check > header, .device, .holder { flex-wrap: wrap; } .device .on { flex-basis: 70%; } .promise { grid-template-columns: 1fr; } .promise small { grid-column: 1; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -15,7 +15,7 @@ export type Job = {
 };
 export type Item = {
   id: number; name: string; size: number; modified: number; there: { size: number; modified: number } | null;
-  note: string | null; text: string | null; detail: string | null;
+  note: string | null; text: string | null; detail: string | null; path: string | null;
 };
 export type Entry = { at: number; kind: string; text: string };
 export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean };
@@ -34,9 +34,23 @@ export type Found = {
   name: string; kind: FoundKind; size: number; modified: number; other: { size: number; modified: number } | null;
   sha256: string | null; blake3: string | null; wanted: string | null; text: string | null; detail: string | null;
 };
+export type Holder = {
+  pid: number; began: string; name: string; path: string | null; kind: "app" | "explorer" | "mine" | "service" | "system";
+  window: boolean; can_end: boolean; files: string[]; count: number;
+};
+export type Who = {
+  id: number; paths: string[]; state: "looking" | "done" | "stopped" | "failed"; reason: string; looked: number; now: string | null;
+  hidden: number; holders: Holder[];
+};
+export type Drive = {
+  id: string; root: string; label: string; format: string; kind: string; spins: boolean | null; usb: boolean; size: number; free: number;
+  device: { id: string; name: string } | null; jobs: number[];
+};
+export type Ejected =
+  | { state: "gone" | "still_there" } | { state: "busy"; jobs: string[] } | { state: "kept"; why: string; by: { pid: number; name: string } | null };
 export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
-  | { event: "check"; check: Check } | { event: "check_gone"; id: number }
+  | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
   | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

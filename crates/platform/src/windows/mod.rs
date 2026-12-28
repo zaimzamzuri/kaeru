@@ -2,13 +2,20 @@
 #![allow(unsafe_code)]
 
 mod clipboard;
+mod drives;
 mod file;
+mod process;
 mod session;
+mod uses;
 mod volume;
 
 pub use clipboard::clipboard_files;
+pub use drives::{Device, Drive, Kept, drives, let_go};
 pub use file::*;
+pub use process::*;
 pub use session::*;
+pub use uses::*;
+use volume::ask as only_ask_device;
 pub use volume::{find_volume, free_space, volume_of};
 
 use std::ffi::{OsStr, OsString};

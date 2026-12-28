@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { drive, leaf, names, part, percent, size, time, verdict } from "./format";
-import type { Check, Job } from "./types";
+import { drive, ejectSays, helps, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
+import type { Check, Holder, Job, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
   expect([0, 999, 1024, 3 * 2 ** 29, 150 * 2 ** 30].map(size)).toEqual(["0 B", "999 B", "1.0 KB", "1.5 GB", "150 GB"]);
@@ -30,4 +30,16 @@ test("a job is at 100 % when it is over, and not before", () => {
   expect(percent(part(job("running", 999.9))!)).toBe("99 %");
   expect(part(job("completed", 1000))).toBe(1);
   expect(part(job("scanning", 0, false))).toBeNull();
+});
+
+test("who uses it, and a drive that stays", () => {
+  const holder = { name: "Player", kind: "app", window: true } as Holder;
+  const who = (state: string, holders: Holder[]) => whoSays({ state, holders, looked: 3, reason: "" } as unknown as Who);
+  expect(who("done", [])).toMatchObject({ mood: "happy", title: "No program was found that uses it" });
+  expect(who("done", [holder])).toMatchObject({ mood: "asks", title: "Player uses it" });
+  // Not "nobody" as long as it was not looked at to the end.
+  expect([who("looking", []).title, who("stopped", []).title]).toEqual(["Looks who uses it", "Stopped before the end"]);
+  expect(helps({ ...holder, kind: "system" })).toContain("leaves it alone");
+  expect(ejectSays({ state: "gone" }, "H:")).toBe("H: can be pulled out now.");
+  expect(ejectSays({ state: "still_there" }, "H:")).toContain("Leave H: in");
 });

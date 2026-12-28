@@ -4,6 +4,7 @@ mod breaks;
 pub mod check;
 pub mod copy;
 pub mod engine;
+pub mod holders;
 pub mod model;
 pub mod run;
 pub mod scan;

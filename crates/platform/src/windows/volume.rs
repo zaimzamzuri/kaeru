@@ -120,7 +120,7 @@ pub fn free_space(path: &Path) -> io::Result<u64> {
 }
 
 /// Only to ask it something. That needs no special rights.
-fn ask(device: &str) -> io::Result<File> {
+pub(super) fn ask(device: &str) -> io::Result<File> {
     OpenOptions::new().access_mode(0).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(device)
 }
 

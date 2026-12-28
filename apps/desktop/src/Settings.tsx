@@ -29,7 +29,7 @@ export function Settings({ settings, attempt }: { settings: Wishes; attempt: Try
           <input type="checkbox" role="switch" disabled={!here} checked={here?.autostart ?? false} onChange={turn("autostart")} />
         </label>
         <label>
-          <span>Kaeru in Explorer's menu<small>"Paste with Kaeru" in a folder, "Check with Kaeru" on a file. Windows 11 shows them under "Show more options".</small></span>
+          <span>Kaeru in Explorer's menu<small>"Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both. Windows 11 shows them under "Show more options".</small></span>
           <input type="checkbox" role="switch" disabled={!here} checked={here?.menu ?? false} onChange={turn("menu")} />
         </label>
         <label>

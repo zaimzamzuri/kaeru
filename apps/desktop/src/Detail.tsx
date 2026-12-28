@@ -1,4 +1,4 @@
-import { ArrowLeft, CloudDownload, FolderOpen } from "lucide-react";
+import { ArrowLeft, CloudDownload, FolderOpen, SearchCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Try } from "./App";
 import { ask, openFolder } from "./bridge";
@@ -36,7 +36,7 @@ function Taken({ job, items, attempt }: { job: Job; items: Item[]; attempt: Try 
   );
 }
 
-export function Detail({ job, attempt, back }: { job: Job; attempt: Try; back: () => void }) {
+export function Detail({ job, attempt, back, look }: { job: Job; attempt: Try; back: () => void; look: (paths: string[]) => void }) {
   const [log, setLog] = useState<Entry[]>([]);
   const [taken, setTaken] = useState<Item[]>([]);
   const [bad, setBad] = useState<Item[]>([]);
@@ -55,6 +55,7 @@ export function Detail({ job, attempt, back }: { job: Job; attempt: Try; back: (
     return () => void (gone = true);
   }, [id, state, question.files, failed.files, busy.files, skipped.files]);
   const cloud = bad.filter((i) => i.note === "online");
+  const held = bad.flatMap((i) => (i.note === "busy" && i.path ? [i.path] : []));
   return (
     <div className="page">
       <header className="top">
@@ -73,6 +74,7 @@ export function Detail({ job, attempt, back }: { job: Job; attempt: Try; back: (
         <section>
           <h3>Not copied<span>{failed.files + busy.files + skipped.files}</span>
             {cloud.length > 0 && isOver(state) && <button className="quiet" onClick={() => attempt(() => ask("retry", { id, online: true }))}><CloudDownload size={15} />Download {files(cloud.length)} and copy</button>}
+            {held.length > 0 && <button className="quiet" onClick={() => look(held)}><SearchCheck size={15} />Who uses {held.length === 1 ? "it" : "them"}?</button>}
           </h3>
           <ul className="card files">{bad.map((i) => <li key={i.id}><b title={i.name}>{i.name}</b><small title={i.detail ?? undefined}>{i.text ?? "You chose to keep what was there."}</small></li>)}</ul>
         </section>

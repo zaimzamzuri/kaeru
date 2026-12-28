@@ -3,6 +3,7 @@
 mod bench;
 mod check;
 mod show;
+mod who;
 
 use link::{Client, Home};
 use serde_json::{Value, json};
@@ -29,6 +30,10 @@ const HELP: &str = r"Kaeru copies large files so that a copy goes on after a cra
                                  A list such as SHA256SUMS: whether every file in it is what it should be
   kaeru compare FOLDER FOLDER [--content]
                                  what is only in one of them, and what is different
+  kaeru who FILE | FOLDER | DRIVE...
+                                 which programs use it, and so keep it from being moved, deleted or removed
+  kaeru drives                   all drives, and which of them can be removed
+  kaeru eject DRIVE [--pause]    lets a drive go, so that it can be pulled out. --pause: also when Kaeru copies there
   kaeru bench FROM TO [--size GB]
                                  how fast this computer copies, with files of its own
   kaeru quit                     end the service. Jobs go on the next time
@@ -42,8 +47,8 @@ Options of copy, move and paste:
 
   --json        answers for programs, one JSON value on each line
 
-It ends with 0 when everything is there or the same, 3 when some files could not be copied or are not what they should
-be, 4 when it waits for an answer, 1 when something else went wrong, 2 when it did not understand.
+It ends with 0 when everything is there, the same or free, 3 when some files could not be copied, are not what they
+should be or are in use, 4 when it waits for an answer, 1 when something else went wrong, 2 when it did not understand.
 ";
 
 enum Trouble {
@@ -72,7 +77,7 @@ struct Words {
 }
 
 const WITH_VALUE: [&str; 4] = ["--if-exists", "--limit", "--size", "--sum"];
-const ALONE: [&str; 6] = ["--verify", "--online", "--detach", "--json", "--blake3", "--content"];
+const ALONE: [&str; 7] = ["--verify", "--online", "--detach", "--json", "--blake3", "--content", "--pause"];
 
 impl Words {
     fn read(mut args: impl Iterator<Item = String>) -> std::result::Result<Words, String> {
@@ -140,6 +145,12 @@ fn main() -> ExitCode {
                 let [first, second] = paths().try_into().or_else(|_| usage("kaeru compare needs two folders."))?;
                 return Ok(check::compare(first, second, words.has("--content"), words.has("--json"))?);
             }
+            if command == "who" {
+                if words.plain.is_empty() {
+                    return usage("Which file, folder or drive?");
+                }
+                return Ok(who::who(paths(), words.has("--json"))?);
+            }
             let runtime =
                 tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             runtime.block_on(run(&command, &words))
@@ -165,9 +176,9 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
             println!("{value}")
         }
     };
-    const KNOWN: [&str; 16] = [
+    const KNOWN: [&str; 18] = [
         "copy", "move", "paste", "list", "show", "watch", "pause", "resume", "cancel", "retry", "again", "first",
-        "forget", "limit", "answer", "quit",
+        "forget", "limit", "answer", "quit", "drives", "eject",
     ];
     if !KNOWN.contains(&command) {
         return usage(format!("Kaeru does not know \"{command}\"."));
@@ -231,6 +242,24 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
                     println!("  {}", show::text(&event["text"]));
                 }
             }
+        }
+        "drives" => {
+            let all = client.call("drives", json!({})).await?;
+            say(&all);
+            if !json {
+                who::drives(&all);
+            }
+        }
+        "eject" => {
+            let Some(drive) = words.plain.first() else { return usage("Which drive?") };
+            let device = who::device_of(&client.call("drives", json!({})).await?, drive)?;
+            let answer = client.call("eject", json!({ "device": device, "pause": words.has("--pause") })).await?;
+            say(&answer);
+            let (text, code) = who::ejected(&answer, drive.trim_end_matches(['\\', '/']));
+            if !json {
+                println!("{text}");
+            }
+            return Ok(code);
         }
         "watch" => {
             let id = words.job()?;

@@ -3,6 +3,7 @@
 use crate::VERSION;
 use crate::check::{self, Check, Question};
 use crate::copy::Wish;
+use crate::holders::{self, Search};
 use crate::model::*;
 use crate::run::{End, Live, Now, Runner, free_name, size};
 use crate::speed::Speed;
@@ -37,6 +38,10 @@ pub enum Happened {
     },
     CheckGone {
         id: i64,
+    },
+    /// The search for programs that hold something.
+    Who {
+        who: Box<holders::View>,
     },
     Settings {
         settings: Settings,
@@ -119,12 +124,19 @@ impl Checking {
     }
 }
 
+/// A search for programs that hold something, and its thread. There is one at a time.
+struct Looking {
+    search: Arc<Search>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
 pub struct Engine {
     pub data: PathBuf,
     store: Store,
     running: Mutex<BTreeMap<i64, Arc<Running>>>,
     checks: Mutex<BTreeMap<i64, Arc<Checking>>>,
     next_check: AtomicI64,
+    who: Mutex<Option<Arc<Looking>>>,
     listeners: Mutex<Vec<Sender<Happened>>>,
     kick: Sender<()>,
     ending: AtomicBool,
@@ -198,6 +210,7 @@ impl Engine {
             running: Mutex::default(),
             checks: Mutex::default(),
             next_check: AtomicI64::new(1),
+            who: Mutex::default(),
             listeners: Mutex::default(),
             kick,
             ending: AtomicBool::new(false),
@@ -238,6 +251,7 @@ impl Engine {
     pub fn is_idle(&self) -> bool {
         self.running.lock().unwrap().is_empty()
             && self.checks.lock().unwrap().values().all(|c| c.check.state().is_over())
+            && self.looking().is_none_or(|l| l.search.is_over())
             && self.store.jobs().is_ok_and(|jobs| {
                 !jobs.iter().any(|j| j.state == State::Queued || j.state.waits() || j.state.is_at_work())
             })
@@ -342,6 +356,20 @@ impl Engine {
                 self.tell(&Happened::CheckGone { id });
                 Ok(Value::Null)
             }
+            "who" => value(self.who_new(given(args, "paths")?)?),
+            "who_view" => value(self.looking().map(|l| l.search.view())),
+            "who_stop" => {
+                if let Some(l) = self.looking() {
+                    l.search.stop();
+                }
+                Ok(Value::Null)
+            }
+            "who_close" => value(self.let_go_of(args, platform::ask_to_close)?),
+            "who_end" => value(self.let_go_of(args, platform::end)?),
+            "drives" => value(self.drives()?),
+            "eject" => {
+                self.eject(&given::<String>(args, "device")?, given::<Option<bool>>(args, "pause")?.unwrap_or(false))
+            }
             "jobs" => value(self.store.jobs()?.into_iter().map(|j| self.view_of(j)).collect::<Result<Vec<_>, _>>()?),
             "job" => value(self.view(id()?)?),
             "create" => {
@@ -441,6 +469,120 @@ impl Engine {
             *thread = Some(std::thread::Builder::new().name(name).spawn(work).map_err(|e| e.to_string())?);
         }
         Ok(())
+    }
+
+    // Who holds something
+
+    fn looking(&self) -> Option<Arc<Looking>> {
+        self.who.lock().unwrap().clone()
+    }
+
+    fn tell_who(&self, search: &Search) {
+        self.tell(&Happened::Who { who: Box::new(search.view()) });
+    }
+
+    fn who_new(&self, paths: Vec<PathBuf>) -> Result<holders::View, String> {
+        let search = Arc::new(Search::new(self.next_check.fetch_add(1, Ordering::Relaxed), paths)?);
+        let me = self.me.upgrade().ok_or("Kaeru ends.")?;
+        let found = search.clone();
+        let work = move || {
+            found.run();
+            // A newer question may have taken its place.
+            if me.looking().is_some_and(|l| l.search.id == found.id) {
+                me.tell_who(&found);
+            }
+        };
+        let mut who = self.who.lock().unwrap();
+        if let Some(old) = who.take() {
+            old.search.stop();
+        }
+        let thread = std::thread::Builder::new().name("who".into()).spawn(work).map_err(|e| e.to_string())?;
+        *who = Some(Arc::new(Looking { search: search.clone(), thread: Mutex::new(Some(thread)) }));
+        drop(who);
+        self.wake();
+        Ok(search.view())
+    }
+
+    /// Closes or ends a program, but only one that was found just now, and only if it is still the same one.
+    fn let_go_of(&self, args: &Value, how: fn(u32, u64) -> std::io::Result<bool>) -> Result<bool, String> {
+        let (pid, began): (u32, String) = (given(args, "pid")?, given(args, "began")?);
+        let holder = self.looking().and_then(|l| l.search.holder(pid)).filter(|h| h.began == began);
+        let holder = holder.ok_or("Look again who uses it first.")?;
+        how(pid, began.parse().unwrap_or(0)).map_err(|e| format!("{}: {e}", holder.name))
+    }
+
+    /// The jobs that have one of these drives in use right now.
+    fn at_work_on(&self, volumes: &[String]) -> Result<Vec<Job>, String> {
+        let ids: Vec<i64> = self.running.lock().unwrap().keys().copied().collect();
+        let jobs = ids.into_iter().map(|id| self.store.job(id)).collect::<Result<Vec<_>, _>>()?;
+        let uses = |j: &Job| {
+            j.roots.iter().map(|r| &r.from.volume.id).chain([&j.target.volume.id]).any(|id| volumes.contains(id))
+        };
+        Ok(jobs.into_iter().filter(uses).collect())
+    }
+
+    fn drives(&self) -> Result<Vec<Value>, String> {
+        let one = |drive: platform::Drive| {
+            let jobs = self.at_work_on(std::slice::from_ref(&drive.volume.id))?;
+            let mut out = value(&drive)?;
+            out["jobs"] = value(jobs.iter().map(|j| j.id).collect::<Vec<_>>())?;
+            Ok(out)
+        };
+        platform::drives().into_iter().map(one).collect()
+    }
+
+    /// Lets a device go. With `pause`, what Kaeru does there itself is paused first, and goes on when the drive is back.
+    fn eject(&self, device: &str, pause: bool) -> Answer {
+        let there: Vec<platform::Volume> = platform::drives()
+            .into_iter()
+            .filter(|d| d.device.as_ref().is_some_and(|d| d.id == device))
+            .map(|d| d.volume)
+            .collect();
+        if there.is_empty() {
+            return Err("This device is not there any more.".into());
+        }
+        let ids: Vec<String> = there.iter().map(|v| v.id.clone()).collect();
+        let jobs = self.at_work_on(&ids)?;
+        if !jobs.is_empty() && !pause {
+            let names: Vec<&str> = jobs.iter().flat_map(|j| j.roots.iter().map(|r| r.name.as_str())).collect();
+            return Ok(json!({ "state": "busy", "jobs": names }));
+        }
+        for job in &jobs {
+            // It may be done by now, and that is as good.
+            let _ = self.pause(job.id);
+        }
+        if let Some(l) = self.looking() {
+            l.search.stop();
+        }
+        let checks: Vec<Arc<Checking>> =
+            self.checks().into_iter().filter(|c| c.runs() && c.check.volumes().any(|v| ids.contains(&v.id))).collect();
+        checks.iter().for_each(|c| check::stop(&c.check));
+        let began = Instant::now();
+        while !self.at_work_on(&ids)?.is_empty()
+            || checks.iter().any(|c| c.runs())
+            || self.looking().is_some_and(|l| !l.search.is_over())
+        {
+            if began.elapsed() > Duration::from_secs(20) {
+                return Err("Kaeru's own copies did not stop in time. Try again.".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if let Err(kept) = platform::let_go(device) {
+            return Ok(
+                json!({ "state": "kept", "why": kept.why, "by": kept.by.map(|(pid, name)| json!({ "pid": pid, "name": name })) }),
+            );
+        }
+        for job in &jobs {
+            // They wait for the drive now, instead of for the user.
+            let _ = self.resume(job.id);
+        }
+        // Windows says yes a moment before the letters are gone.
+        let gone = || there.iter().all(|v| platform::find_volume(&v.id).is_none());
+        let began = Instant::now();
+        while !gone() && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(json!({ "state": if gone() { "gone" } else { "still_there" } }))
     }
 
     /// Whether the disks have time for one more.
@@ -687,6 +829,7 @@ impl Engine {
         let from: Option<usize> = given(args, "from")?;
         let job = self.store.job(id)?;
         let target = job.target.now();
+        let roots: Vec<Option<PathBuf>> = job.roots.iter().map(|r| r.from.now()).collect();
         let show = |i: Item| {
             let name = if i.path.is_empty() {
                 job.roots[i.root].name.clone()
@@ -697,8 +840,9 @@ impl Engine {
                 .then(|| platform::look(&target.as_ref()?.join(&name)).ok())
                 .flatten()
                 .map(|t| json!({ "size": t.size, "modified": people(t.modified) }));
+            let from = roots[i.root].as_ref().map(|r| if i.path.is_empty() { r.clone() } else { r.join(&i.path) });
             json!({
-                "id": i.id, "name": name, "size": i.stamp.size, "modified": people(i.stamp.modified), "there": there,
+                "id": i.id, "name": name, "path": from, "size": i.stamp.size, "modified": people(i.stamp.modified), "there": there,
                 "note": i.note, "text": i.note.map(Note::explain), "detail": i.detail,
             })
         };
@@ -846,7 +990,12 @@ impl Engine {
         running.iter().for_each(|r| r.live.control.want(Wish::Quit));
         let checks = self.checks();
         checks.iter().for_each(|c| check::stop(&c.check));
-        for thread in checks.iter().filter_map(|c| c.thread.lock().unwrap().take()) {
+        let looking = self.looking();
+        if let Some(l) = &looking {
+            l.search.stop();
+        }
+        let threads = checks.iter().filter_map(|c| c.thread.lock().unwrap().take());
+        for thread in threads.chain(looking.iter().filter_map(|l| l.thread.lock().unwrap().take())) {
             let _ = thread.join();
         }
         for r in running {
@@ -906,8 +1055,12 @@ fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
             one.check.look();
             me.tell_check(&one.check);
         }
+        let looking = me.looking().filter(|l| !l.search.is_over());
+        if let Some(l) = &looking {
+            me.tell_who(&l.search);
+        }
         drop(me);
-        woken = if !running.is_empty() || !checks.is_empty() {
+        woken = if !running.is_empty() || !checks.is_empty() || looking.is_some() {
             kicked.recv_timeout(BEAT).is_ok()
         } else if waits {
             kicked.recv_timeout(LOOK).is_ok()

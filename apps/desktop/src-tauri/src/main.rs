@@ -21,6 +21,9 @@ use tokio::sync::{Mutex, Notify};
 pub const NAME: &str = "Kaeru";
 const PASTE: &str = "KaeruPaste";
 const CHECK: &str = "KaeruCheck";
+const WHO: &str = "KaeruWho";
+/// Where the question who uses something makes sense: not in the empty place inside a folder, but on everything else.
+const THINGS: &[&str] = &["*", "Directory", "Drive"];
 
 /// The way to the service. None: it is not there right now.
 #[derive(Default)]
@@ -85,7 +88,8 @@ fn system(home: State<'_, Home>) -> Result<Value, String> {
     Ok(json!({
         "autostart": platform::autostarts(platform::RUN, NAME).is_some_and(|c| c == ours),
         "menu": platform::has_menu(platform::CLASSES, platform::FOLDERS, PASTE)
-            && platform::has_menu(platform::CLASSES, platform::FILES, CHECK),
+            && platform::has_menu(platform::CLASSES, platform::FILES, CHECK)
+            && platform::has_menu(platform::CLASSES, THINGS, WHO),
         "version": engine::VERSION,
         "data": home.data,
     }))
@@ -95,7 +99,8 @@ fn system(home: State<'_, Home>) -> Result<Value, String> {
 fn menus(program: Option<&Path>) -> std::io::Result<()> {
     let entry = |title, argument| program.map(|p| (title, p, argument));
     platform::menu(platform::CLASSES, platform::FOLDERS, PASTE, entry("Paste with Kaeru", "--paste"))?;
-    platform::menu(platform::CLASSES, platform::FILES, CHECK, entry("Check with Kaeru", "--check"))
+    platform::menu(platform::CLASSES, platform::FILES, CHECK, entry("Check with Kaeru", "--check"))?;
+    platform::menu(platform::CLASSES, THINGS, WHO, entry("See who uses it (Kaeru)", "--who"))
 }
 
 /// The page that somebody wanted to see before there was a window to say so.
@@ -124,15 +129,26 @@ fn open_folder(path: PathBuf) -> Result<(), String> {
     std::process::Command::new("explorer.exe").arg(folder).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// Explorer writes a whole drive as "C:\", and the last two letters of that mean something else here.
+fn whole(path: String) -> PathBuf {
+    path.strip_suffix('"').map_or(path.clone(), |f| format!("{f}\\")).into()
+}
+
 #[derive(Debug, Default, PartialEq)]
 struct Wishes {
     background: bool,
     paste: Option<PathBuf>,
     check: Option<PathBuf>,
+    who: Option<PathBuf>,
     clean_up: bool,
 }
 
 impl Wishes {
+    /// The page that belongs to the wish, before anything was asked.
+    fn page(&self) -> Option<&'static str> {
+        self.check.as_ref().map(|_| "check").or(self.who.as_ref().map(|_| "tools"))
+    }
+
     fn read(mut args: impl Iterator<Item = String>) -> Result<Wishes, String> {
         let mut out = Wishes::default();
         while let Some(word) = args.next() {
@@ -140,14 +156,13 @@ impl Wishes {
                 "--background" => out.background = true,
                 "--clean-up" => out.clean_up = true,
                 "--paste" => {
-                    let folder = args.next().ok_or("After --paste comes a folder.")?;
-                    // Explorer writes a whole drive as "C:\", and the last two letters of that mean something else here.
-                    out.paste = Some(folder.strip_suffix('"').map_or(folder.clone(), |f| format!("{f}\\")).into());
+                    out.paste = Some(whole(args.next().ok_or("After --paste comes a folder.")?));
                 }
                 "--check" => out.check = Some(args.next().ok_or("After --check comes a file.")?.into()),
+                "--who" => out.who = Some(whole(args.next().ok_or("After --who comes a file or a folder.")?)),
                 other => {
                     return Err(format!(
-                        "Kaeru does not know {other}. There are --background, --paste FOLDER, --check FILE and --clean-up."
+                        "Kaeru does not know {other}. There are --background, --paste FOLDER, --check FILE, --who FILE and --clean-up."
                     ));
                 }
             }
@@ -177,6 +192,10 @@ async fn grant(client: &Client, wishes: &Wishes) -> Result<Option<&'static str>,
     if let Some(file) = &wishes.check {
         client.call("check", json!({ "what": "files", "files": [file] })).await?;
         return Ok(Some("check"));
+    }
+    if let Some(path) = &wishes.who {
+        client.call("who", json!({ "paths": [path] })).await?;
+        return Ok(Some("tools"));
     }
     Ok(None)
 }
@@ -280,10 +299,10 @@ fn start() -> Result<i32, String> {
     let handle = app.handle().clone();
     runtime.spawn(stay_linked(handle.clone(), home, link.clone()));
     let background = wishes.background;
-    if wishes.check.is_some() {
-        *shell.page.lock().unwrap() = Some("check".into());
+    if let Some(page) = wishes.page() {
+        *shell.page.lock().unwrap() = Some(page.into());
     }
-    if wishes.paste.is_some() || wishes.check.is_some() {
+    if wishes.paste.is_some() || wishes.page().is_some() {
         let link = link.clone();
         runtime.spawn(async move {
             let done = match link.client().await {
@@ -343,6 +362,8 @@ mod tests {
             assert_eq!(read(&["--paste", written]).unwrap().paste, Some(PathBuf::from(meant)));
         }
         assert_eq!(read(&["--check", r"E:\a b.gguf"]).unwrap().check, Some(PathBuf::from(r"E:\a b.gguf")));
+        assert_eq!(read(&["--who", "E:\""]).unwrap(), Wishes { who: Some(r"E:\".into()), ..Wishes::default() });
+        assert_eq!(read(&["--who", r"E:\a"]).unwrap().page(), Some("tools"));
         assert!(read(&["--paste"]).is_err() && read(&["--check"]).is_err() && read(&["--fly"]).is_err());
         assert_eq!(start_command(Path::new(r"C:\a b\Kaeru.exe")), r#""C:\a b\Kaeru.exe" --background"#);
     }
