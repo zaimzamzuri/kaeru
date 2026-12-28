@@ -8,7 +8,7 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | Checksums of files, lists of checksums, comparing two folders | **done** |
 | See which program holds a file, close it, remove drives safely | **done**; the last step of a removal was not tried with a real drive yet |
 | Clipboard history with search, pictures and pinned entries | **done** |
-| Report about duplicates, hidden folders | next |
+| Report about duplicates, hidden folders | **done** |
 | Versioned backups with restore | planned, with an existing engine ([decision 6](decisions/0006-proven-engines-later.md)) |
 | Folders in step between your own computers | planned, with an existing engine |
 | A page for the phone, a program for Linux, control for AI agents | planned |

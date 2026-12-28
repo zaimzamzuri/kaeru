@@ -30,6 +30,9 @@ const HELP: &str = r"Kaeru copies large files so that a copy goes on after a cra
                                  A list such as SHA256SUMS: whether every file in it is what it should be
   kaeru compare FOLDER FOLDER [--content]
                                  what is only in one of them, and what is different
+  kaeru duplicates FOLDER... [--from MB]
+                                 files that are there more than once, from 1 MB on or from the size you say.
+                                 It only names them
   kaeru who FILE | FOLDER | DRIVE...
                                  which programs use it, and so keep it from being moved, deleted or removed
   kaeru drives                   all drives, and which of them can be removed
@@ -76,7 +79,7 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 4] = ["--if-exists", "--limit", "--size", "--sum"];
+const WITH_VALUE: [&str; 5] = ["--from", "--if-exists", "--limit", "--size", "--sum"];
 const ALONE: [&str; 7] = ["--verify", "--online", "--detach", "--json", "--blake3", "--content", "--pause"];
 
 impl Words {
@@ -144,6 +147,17 @@ fn main() -> ExitCode {
             if command == "compare" {
                 let [first, second] = paths().try_into().or_else(|_| usage("kaeru compare needs two folders."))?;
                 return Ok(check::compare(first, second, words.has("--content"), words.has("--json"))?);
+            }
+            if command == "duplicates" {
+                if words.plain.is_empty() {
+                    return usage("Which folders?");
+                }
+                let least = match words.value("--from").map(str::parse::<f64>) {
+                    None => 1.0,
+                    Some(Ok(least)) if (0.0..1e9).contains(&least) => least,
+                    Some(_) => return usage("--from needs a number of MB."),
+                };
+                return Ok(check::duplicates(paths(), (least * 1_048_576.0) as u64, words.has("--json"))?);
             }
             if command == "who" {
                 if words.plain.is_empty() {

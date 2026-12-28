@@ -159,6 +159,15 @@ fn sums_and_two_folders() {
     assert!(said(&["compare", "from", "to"], 0).starts_with("2 the same, 0 not"));
     let last = place.lines(&["compare", "from", "to", "--content", "--json"]).pop().unwrap();
     assert_eq!((&last["summary"]["counts"]["same"], &last["summary"]["state"]), (&2.into(), &"done".into()));
+    // Files that are there twice. The copies of before are, and what differs is not.
+    std::fs::write(place.at("to/alone"), "alone").unwrap();
+    let twice = said(&["duplicates", "from", "to", "--from", "0"], 0);
+    assert_eq!((twice.matches(", 2 times").count(), twice.contains("alone")), (2, false), "{twice}");
+    assert!(twice.contains("2 files are there although others"), "{twice}");
+    assert!(said(&["duplicates", "from", "to"], 0).starts_with("No file is there twice"));
+    let last = place.lines(&["duplicates", "from", "to", "--from", "0", "--json"]).pop().unwrap();
+    assert_eq!(last["summary"]["twins"]["extra"], 2);
+    said(&["duplicates"], 2);
     said(&["hash"], 2);
     said(&["compare", "from"], 2);
     said(&["hash", "none"], 1);

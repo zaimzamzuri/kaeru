@@ -5,9 +5,11 @@ use crate::{Stamp, Way};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::mem::{size_of, zeroed};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{FileExt, FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+use std::ptr::null;
 use std::time::{Duration, SystemTime};
 use windows_sys::Win32::Foundation::{ERROR_HANDLE_EOF, GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
@@ -20,6 +22,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandleEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileAttributesW,
     SetFileInformationByHandle, WIN32_FIND_STREAM_DATA,
 };
+use windows_sys::Win32::UI::Shell::{SHCNE_ATTRIBUTES, SHCNF_PATHW, SHChangeNotify};
 
 /// What of a file's attributes goes along with a copy. The others describe the place, not the file.
 const TAKEN_ALONG: u32 = FILE_ATTRIBUTE_READONLY
@@ -200,6 +203,24 @@ fn give(path: &Path, attributes: u32) -> io::Result<()> {
 /// Gives a copy the attributes of its original.
 pub fn set_attributes(path: &Path, like: &Stamp) -> io::Result<()> {
     give(path, like.attributes & TAKEN_ALONG)
+}
+
+pub fn is_hidden(attributes: u32) -> bool {
+    attributes & FILE_ATTRIBUTE_HIDDEN != 0
+}
+
+/// Hides a file or a folder as its properties do, or shows it, and leaves everything else about it as it is. Explorer hears of
+/// it at once.
+pub fn set_hidden(path: &Path, hidden: bool) -> io::Result<()> {
+    let now = look(path)?.attributes;
+    if is_hidden(now) == hidden {
+        return Ok(());
+    }
+    give(path, if hidden { now | FILE_ATTRIBUTE_HIDDEN } else { now & !FILE_ATTRIBUTE_HIDDEN })?;
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the path ends with a zero and lives as long as the call.
+    unsafe { SHChangeNotify(SHCNE_ATTRIBUTES as i32, SHCNF_PATHW, name.as_ptr().cast(), null()) };
+    Ok(())
 }
 
 /// Somebody may write to it or remove it again. Nothing happens if that is so already.

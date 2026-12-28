@@ -1,4 +1,4 @@
-import type { Check, Drive, Ejected, Holder, Job, State, Who } from "./types";
+import type { Check, Drive, Ejected, HiddenFolder, Holder, Job, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -34,7 +34,7 @@ export function part(job: Job): number | null {
 }
 export const percent = (p: number) => `${Math.floor(p * 100)} %`;
 
-export const checkNames = (c: Check) => (c.what === "folders" ? `${leaf(c.first!)} and ${leaf(c.second!)}` : names(c.files!.map(leaf)));
+export const checkNames = (c: Check) => (c.what === "folders" ? `${leaf(c.first!)} and ${leaf(c.second!)}` : names((c.places ?? c.files!).map(leaf)));
 
 /** What a check says, in a few words. */
 export function verdict(c: Check): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
@@ -46,8 +46,13 @@ export function verdict(c: Check): { mood: "happy" | "asks" | "awake" | "asleep"
     case "queued": return said("asleep", "Waits for its turn");
     case "looking": return said("awake", "Looks at the files");
     case "running": return said("awake", c.what === "folders" ? "Compares" : "Reads");
-    case "stopped": return said("asleep", "Stopped");
+    case "stopped": return said("asleep", c.twins?.extra ? `Stopped. ${size(c.twins.bytes)} of duplicates up to there` : "Stopped");
     case "failed": return said("asks", "It could not go on", c.reason);
+  }
+  if (c.twins) {
+    const { extra, bytes } = c.twins;
+    if (extra === 0) return said("happy", "No file is there twice", took);
+    return said("awake", `Duplicates take ${size(bytes)}`, `${files(extra)} ${extra === 1 ? "has" : "have"} the same content as another one${took && `, ${took}`}`);
   }
   if (c.what === "folders") {
     const other = n("different") + n("only_first") + n("only_second") + n("unread") + n("missing");
@@ -99,6 +104,10 @@ export function ejectSays(e: Ejected, what: string): string {
     case "kept": return `Leave ${what} in for now. ${e.why}${e.by ? ` ${e.by.name === "System" ? "A part of Windows itself" : e.by.name} still uses it.` : ""}`;
   }
 }
+
+export const hiddenSays = (f: HiddenFolder) => ({
+  hidden: "Hidden", shown: "Shown for now", away: `${f.drive} is not connected`, gone: "It is not there any more", another: "Another folder has this name now",
+})[f.is];
 
 export const isOver = (s: State) => s === "completed" || s === "problems" || s === "cancelled" || s === "failed";
 export const isAtWork = (s: State) => s === "scanning" || s === "running" || s === "stopping";

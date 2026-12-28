@@ -37,6 +37,14 @@ Files up to 4 MB are copied in groups of 64, with one flush of the notes for eac
 
 `platform::Watch` hears that the clipboard has changed, `engine/clips.rs` decides whether it is wanted, seals it and keeps it in `clips\clips.db`, a database of its own beside the notes. What is larger than 256 KB is a sealed file beside it. The list is in memory, so a search takes no time. [Decision 8](decisions/0008-what-was-copied.md) says who can read it.
 
+## What is there twice
+
+`engine/twins.rs` asks as little as it can: the same size, then no two names of one and the same file, then three samples of 64 KB, and only what is still alike is read as a whole for its BLAKE3 sum.
+
+## Hidden folders
+
+`engine/hide.rs` keeps a list with the drive, the path and the number that Windows gave the folder. It changes a folder only if all three fit. If another folder has the name now, it asks. `platform::Moments` says when the screen is locked, Windows ends or nobody is there, and runs only while somebody wants to know.
+
 ## States of a job
 
 `queued → scanning → running → completed`, or `problems` when some files could not be copied.

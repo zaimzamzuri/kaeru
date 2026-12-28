@@ -5,6 +5,7 @@ use crate::copy::{self, Buffers, Control, Side, Sum, Trouble, Wish as Stop};
 use crate::model::{Count, Note, Place};
 use crate::run::{known, no_direct, open_to_read};
 use crate::speed::Speed;
+use crate::twins::{self, Group, Total};
 use platform::{Kind as Drive, Stamp, Volume, Way, long};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +32,13 @@ pub enum Question {
         /// Read everything. Otherwise size and time have to do.
         #[serde(default)]
         content: bool,
+    },
+    /// Files in these places that are there more than once.
+    Twins {
+        places: Vec<PathBuf>,
+        /// Only files that have at least so many bytes.
+        #[serde(default)]
+        least: u64,
     },
 }
 
@@ -116,7 +124,7 @@ impl Found {
         }
     }
 
-    fn unread(name: &str, stamp: Stamp, note: Note, detail: Option<String>) -> Found {
+    pub(crate) fn unread(name: &str, stamp: Stamp, note: Note, detail: Option<String>) -> Found {
         let kind = if note == Note::Missing { Kind::Missing } else { Kind::Unread };
         Found { text: Some(note.explain().into()), detail, ..Found::new(name, kind, stamp) }
     }
@@ -140,6 +148,9 @@ pub struct View {
     /// How many sums were promised, and how many of them no file has.
     pub promised: usize,
     pub unmet: usize,
+    /// Of files that are there more than once: what was found up to now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub twins: Option<Total>,
     pub finished: Option<i64>,
 }
 
@@ -238,10 +249,10 @@ struct Leaf {
     folder: bool,
 }
 
-const NOTHING: Stamp = Stamp { size: 0, modified: 0, created: 0, attributes: 0 };
+pub(crate) const NOTHING: Stamp = Stamp { size: 0, modified: 0, created: 0, attributes: 0 };
 
 /// Windows' own folders on every drive. No two are ever the same, and nobody means them.
-const OF_WINDOWS: [&str; 2] = ["$recycle.bin", "system volume information"];
+pub(crate) const OF_WINDOWS: [&str; 2] = ["$recycle.bin", "system volume information"];
 
 /// Everything below a folder, by its path from there. None: it was stopped. Folders are only named when nothing is in them.
 fn below(root: &Path, control: &Control, now: &dyn Fn(&str)) -> Option<Vec<Leaf>> {
@@ -318,6 +329,7 @@ struct Inner {
     done: Count,
     now: Option<String>,
     found: Vec<Found>,
+    twins: Vec<Group>,
     counts: BTreeMap<Kind, u64>,
     promises: Vec<Promise>,
     /// Which of them a file has.
@@ -336,7 +348,7 @@ pub struct Check {
 }
 
 /// Why it ends before its end.
-enum End {
+pub(crate) enum End {
     Stopped,
     Failed(String),
 }
@@ -374,6 +386,18 @@ impl Check {
                 }
                 (Question::Folders { first, second, content }, places)
             }
+            Question::Twins { places, least } => {
+                if places.is_empty() {
+                    return Err("Choose a folder or a drive first.".into());
+                }
+                let places = places.iter().map(|p| whole(p)).collect::<Result<Vec<_>, _>>()?;
+                if let Some(file) = places.iter().find(|p| platform::look(p).is_ok() && !long(p).is_dir()) {
+                    return Err(format!("{} is a file. Choose a folder.", file.display()));
+                }
+                let places = twins::apart(places);
+                let known = places.iter().map(|p| place(p)).collect::<Result<Vec<_>, _>>()?;
+                (Question::Twins { places, least }, known)
+            }
         };
         Ok(Check {
             id,
@@ -388,6 +412,7 @@ impl Check {
                 done: Count::default(),
                 now: None,
                 found: Vec::new(),
+                twins: Vec::new(),
                 counts: BTreeMap::new(),
                 met: vec![false; told.len()],
                 promises: told,
@@ -443,6 +468,7 @@ impl Check {
             counts: inner.counts.clone(),
             promised: inner.promises.len() + inner.found.iter().filter(|f| f.listed.is_some()).count(),
             unmet: inner.met.iter().filter(|m| !**m).count(),
+            twins: matches!(inner.question, Question::Twins { .. }).then(|| Total::of(&inner.twins)),
             finished: inner.finished,
         }
     }
@@ -452,6 +478,11 @@ impl Check {
         let inner = self.inner.lock().unwrap();
         let wanted = |f: &&Found| kind.is_none_or(|k| f.kind == k);
         inner.found.iter().filter(wanted).skip(from).take(most).cloned().collect()
+    }
+
+    /// Files that are there more than once, a page at a time.
+    pub fn groups(&self, from: usize, most: usize) -> Vec<Group> {
+        self.inner.lock().unwrap().twins.iter().skip(from).take(most).cloned().collect()
     }
 
     /// Compares with these sums from now on, also what was read already.
@@ -473,11 +504,28 @@ impl Check {
         Ok(())
     }
 
-    fn show(&self, name: &str) {
+    /// How many bytes were read.
+    pub(crate) fn so_far(&self) -> u64 {
+        self.read.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_at(&self, bytes: u64) {
+        self.read.store(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn one_more(&self) {
+        self.inner.lock().unwrap().done.files += 1;
+    }
+
+    pub(crate) fn found_twins(&self, groups: impl Iterator<Item = Group>) {
+        self.inner.lock().unwrap().twins.extend(groups);
+    }
+
+    pub(crate) fn show(&self, name: &str) {
         self.inner.lock().unwrap().now = Some(name.into());
     }
 
-    fn add(&self, found: Found) {
+    pub(crate) fn add(&self, found: Found) {
         let mut found = found;
         let mut inner = self.inner.lock().unwrap();
         inner.judge(&mut found);
@@ -488,7 +536,7 @@ impl Check {
         }
     }
 
-    fn begins(&self, files: u64, bytes: u64) {
+    pub(crate) fn begins(&self, files: u64, bytes: u64) {
         let mut inner = self.inner.lock().unwrap();
         inner.all = Count { files, bytes };
         inner.speed = Speed::new(0, Vec::new());
@@ -509,10 +557,12 @@ impl Check {
         let end = match &question {
             Question::Files { files, .. } => self.files(files, &mut buffers.0),
             Question::Folders { first, second, content } => self.folders(first, second, *content, &mut buffers),
+            Question::Twins { places, least } => self.twins(places, *least, &mut buffers.0),
         };
         self.look();
         let mut inner = self.inner.lock().unwrap();
         (inner.now, inner.finished) = (None, Some(crate::store::now()));
+        twins::sort(&mut inner.twins);
         if let Question::Folders { .. } = question {
             // Those that had to be read came last.
             inner.found.sort_by_cached_key(|f| f.name.to_lowercase());
@@ -525,7 +575,7 @@ impl Check {
     }
 
     /// Something could not be read. Either that is all that is wrong, or its drive is gone.
-    fn wrong(&self, place: usize, e: &io::Error) -> Result<(Note, Option<String>), End> {
+    pub(crate) fn wrong(&self, place: usize, e: &io::Error) -> Result<(Note, Option<String>), End> {
         let place = &self.places[place];
         if place.now().is_none() {
             return Err(End::Failed(format!("{} is not connected any more.", place.drive())));
@@ -538,7 +588,7 @@ impl Check {
     }
 
     /// Reads a file with `read`, and once more the usual way if its drive does not like the direct one.
-    fn reads<T>(
+    pub(crate) fn reads<T>(
         &self,
         path: &Path,
         place: usize,

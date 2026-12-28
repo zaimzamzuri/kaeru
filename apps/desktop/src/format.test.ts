@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { drive, ejectSays, helps, keyName, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
-import type { Check, Holder, Job, Who } from "./types";
+import { drive, ejectSays, helps, hiddenSays, keyName, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
+import type { Check, HiddenFolder, Holder, Job, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
   expect([0, 999, 1024, 3 * 2 ** 29, 150 * 2 ** 30].map(size)).toEqual(["0 B", "999 B", "1.0 KB", "1.5 GB", "150 GB"]);
@@ -22,6 +22,9 @@ test("a check never says that something is fine when it is not", () => {
   const two = { what: "folders" } as const;
   expect([mood({ same: 4 }, two), mood({ same: 4, only_first: 1 }, two), mood({ same: 4, unread: 1 }, two)]).toEqual(["happy", "asks", "asks"]);
   expect(mood({ match: 1 }, { state: "stopped" })).toBe("asleep");
+  const twins = (extra: number, bytes: number, more = {}) => say({}, { what: "twins", twins: { groups: extra, extra, bytes }, ...more });
+  expect([twins(0, 0).title, twins(2, 3 * 2 ** 30).title]).toEqual(["No file is there twice", "Duplicates take 3.0 GB"]);
+  expect(twins(0, 0, { state: "stopped" }).title).toBe("Stopped");
 });
 
 test("keys as the desktop program understands them", () => {
@@ -35,6 +38,11 @@ test("a job is at 100 % when it is over, and not before", () => {
   expect(percent(part(job("running", 999.9))!)).toBe("99 %");
   expect(part(job("completed", 1000))).toBe(1);
   expect(part(job("scanning", 0, false))).toBeNull();
+});
+
+test("how a hidden folder is", () => {
+  const says = (is: string) => hiddenSays({ id: 1, path: "H:\\Work", drive: "H:", is } as HiddenFolder);
+  expect([says("hidden"), says("shown"), says("away")]).toEqual(["Hidden", "Shown for now", "H: is not connected"]);
 });
 
 test("who uses it, and a drive that stays", () => {

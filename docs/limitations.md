@@ -12,6 +12,8 @@
 - **The clipboard history listens only while Kaeru runs.** It keeps at most 32 MB of one entry, and of a program's own formats only text, its looks, pictures and names of files.
 - **What looks like a password is guessed.** A password made of plain words is not hidden. Leave out the program it comes from, or pause.
 - **A program can be left out only if Windows still knows it** when something was copied. Some close too quickly for that.
+- **Duplicates are only shown.** Kaeru deletes none of them. Files that are only online are left out, because reading them would download them.
+- **A hidden folder is not protected.** It has the same mark as "Hidden" in its properties. Every program finds it, and so does everyone who lets Explorer show hidden files. Folders are hidden again by themselves only while Kaeru runs.
 - **Links and junctions are left out** and named, because following them could go in circles.
 - **Files with holes and compressed files** become ordinary ones and can take more room.
 - **A disk that lies about flushing** can lose more than the last seconds when the power fails. Kaeru finds damage in the last 64 MB before a point by itself. Turn on *Read every copy again* if you want to be certain of all of it.

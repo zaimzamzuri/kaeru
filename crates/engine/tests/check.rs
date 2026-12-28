@@ -193,3 +193,64 @@ fn a_check_can_be_stopped_and_forgotten() {
     assert!(events.iter().any(|e| e["event"] == "check" && e["check"]["what"] == "files"));
     assert!(events.iter().any(|e| e["event"] == "check_gone" && e["id"] == id));
 }
+
+#[test]
+fn files_that_are_there_twice_are_named_and_left_alone() {
+    let place = Place::new();
+    let film = bytes(1, 5 << 20);
+    place.put("from/film.mkv", &film);
+    place.put("from/old/film (1).mkv", &film);
+    place.put("to/film ü.mkv", &film);
+    // The same size, the same beginning, middle and end, and one other byte between them.
+    let mut near = film.clone();
+    near[1 << 20] ^= 1;
+    place.put("from/near.mkv", &near);
+    place.put("from/other.mkv", &bytes(2, 5 << 20));
+    // One file under two names takes its room once.
+    place.put("from/one name", &bytes(3, 1 << 20));
+    std::fs::hard_link(place.at("from/one name"), place.at("from/other name")).unwrap();
+    place.put("from/small a", b"abc");
+    place.put("from/small b", b"abc");
+    place.put("from/empty a", b"");
+    place.put("from/empty b", b"");
+    let before = tree(&place.at("from"));
+    let engine = place.engine();
+    let groups = |view: &Value| engine.call("check_groups", &json!({ "id": view["id"] })).unwrap();
+    // A folder within another one is not looked at twice.
+    let places = json!([place.at("from"), place.at("to"), place.at("from/old")]);
+    let view = over(&engine, json!({ "what": "twins", "places": places, "least": 1 << 20 }));
+    assert_eq!(view["state"], "done", "{view:#}");
+    assert_eq!(view["twins"], json!({ "groups": 1, "extra": 2, "bytes": 10 << 20 }));
+    assert_eq!(view["places"].as_array().unwrap().len(), 2);
+    let all = groups(&view);
+    let names: Vec<&Value> = all[0]["files"].as_array().unwrap().iter().map(|f| &f["path"]).collect();
+    let mut wanted = vec![place.at("from/film.mkv"), place.at("from/old/film (1).mkv"), place.at("to/film ü.mkv")];
+    wanted.sort();
+    let mut named: Vec<std::path::PathBuf> =
+        names.iter().map(|n| serde_json::from_value((*n).clone()).unwrap()).collect();
+    named.sort();
+    assert_eq!(named, wanted);
+
+    // Everything: small ones too, but never empty ones.
+    let view = over(&engine, json!({ "what": "twins", "places": [place.at("from")] }));
+    assert_eq!(view["twins"], json!({ "groups": 2, "extra": 2, "bytes": (5 << 20) + 3 }));
+    // A second name shows with its file, as soon as the content is there once more.
+    place.put("from/third", &bytes(3, 1 << 20));
+    let view = over(&engine, json!({ "what": "twins", "places": [place.at("from")], "least": 1000 }));
+    let all = groups(&view);
+    let linked = all.as_array().unwrap().iter().find(|g| g["size"] == 1 << 20).unwrap();
+    assert_eq!(linked["files"].as_array().unwrap().len(), 2, "{linked:#}");
+    assert_eq!(linked["files"].as_array().unwrap().iter().filter(|f| f["names"] != json!([])).count(), 1);
+
+    // Nobody can read this one, so nothing is claimed about it.
+    let kept = std::fs::OpenOptions::new().read(true).share_mode(0).open(place.at("from/old/film (1).mkv")).unwrap();
+    let view = over(&engine, json!({ "what": "twins", "places": [place.at("from")], "least": 5 << 20 }));
+    assert_eq!((&view["twins"]["groups"], &view["counts"]), (&json!(0), &json!({ "unread": 1 })));
+    drop(kept);
+    std::fs::remove_file(place.at("from/third")).unwrap();
+    assert_eq!(tree(&place.at("from")), before, "something was changed");
+    let wrong = |places: Value| engine.call("check", &json!({ "what": "twins", "places": places })).unwrap_err();
+    assert!(wrong(json!([])).contains("Choose") && wrong(json!([place.at("from/film.mkv")])).contains("is a file"));
+    assert!(wrong(json!([place.at("nowhere")])).contains("not there"));
+    engine.close();
+}

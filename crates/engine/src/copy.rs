@@ -423,6 +423,23 @@ pub fn sums(
     Ok((sha.finalize().into(), *blake.finalize().as_bytes()))
 }
 
+/// The BLAKE3 of a whole file.
+pub fn sum(
+    file: &File,
+    way: Way,
+    size: u64,
+    buffers: &mut Buffers,
+    control: &Control,
+    seen: &dyn Fn(u64),
+) -> Result<Sum, Trouble> {
+    let mut sum = blake3::Hasher::new();
+    each(file, way, (0, size), buffers, control, seen, &mut |block| {
+        sum.update(block.data());
+        true
+    })?;
+    Ok(*sum.finalize().as_bytes())
+}
+
 /// Reads a small file from the disk itself, past the cache, and compares it with what was written.
 pub fn is_on_disk(path: &std::path::Path, data: &[u8]) -> io::Result<bool> {
     let (file, way) = match platform::open_source(path, Way::Direct, false) {

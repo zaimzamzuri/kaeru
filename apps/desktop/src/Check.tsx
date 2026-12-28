@@ -6,7 +6,7 @@ import { checkNames, files, leaf, size, time, verdict, when } from "./format";
 import { Frog } from "./Frog";
 import type { Check, Found, FoundKind } from "./types";
 
-const isOver = (c: Check) => c.state === "done" || c.state === "stopped" || c.state === "failed";
+export const isOver = (c: Check) => c.state === "done" || c.state === "stopped" || c.state === "failed";
 
 /** A sum with a button that copies it. */
 function Sum({ name, sum }: { name: string; sum: string }) {
@@ -42,7 +42,7 @@ function Row({ check, one }: { check: Check; one: Found }) {
 }
 
 /** All files with the same result, a page at a time. */
-function Group({ check, kind, title, bad = false }: { check: Check; kind: FoundKind; title: string; bad?: boolean }) {
+export function Group({ check, kind, title, bad = false }: { check: Check; kind: FoundKind; title: string; bad?: boolean }) {
   const [list, setList] = useState<Found[]>([]);
   const count = check.counts[kind] ?? 0;
   const key = `${check.id} ${count} ${check.state} ${check.sum}`;
@@ -78,10 +78,29 @@ function Promise_({ check }: { check: Check }) {
   );
 }
 
-function One({ check, attempt }: { check: Check; attempt: Try }) {
-  const { mood, title, about } = verdict(check);
+/** How far it is, and how long it still takes. */
+export function Progress({ check }: { check: Check }) {
   const { all, done } = check;
   const part = all.bytes > 0 ? done.bytes / all.bytes : 0;
+  return (
+    <>
+      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.state === "running" ? Math.floor(part * 100) : undefined} aria-label={checkNames(check)}><i style={{ width: `${part * 100}%` }} /></div>
+      <div className="numbers small">
+        <strong>{check.state === "running" && all.bytes > 0 ? `${Math.floor(part * 100)} %` : "…"}</strong>
+        <dl>
+          <div><dt>Read</dt><dd>{check.state === "running" ? `${size(done.bytes)} of ${size(all.bytes)}` : "–"}</dd></div>
+          <div><dt>Speed</dt><dd>{check.speed > 0 ? `${size(check.speed)}/s` : "–"}</dd></div>
+          <div><dt>Time left</dt><dd>{check.remaining !== null ? time(check.remaining) : "–"}</dd></div>
+          {all.files > 1 && <div><dt>Files</dt><dd>{done.files.toLocaleString()} of {all.files.toLocaleString()}</dd></div>}
+        </dl>
+      </div>
+      <p className="now"><span>{check.now ?? " "}</span></p>
+    </>
+  );
+}
+
+function One({ check, attempt }: { check: Check; attempt: Try }) {
+  const { mood, title, about } = verdict(check);
   const two = check.what === "folders";
   const [a, b] = two ? [leaf(check.first!), leaf(check.second!)] : ["", ""];
   const act = (what: string) => () => attempt(() => ask(what, { id: check.id }));
@@ -102,21 +121,7 @@ function One({ check, attempt }: { check: Check; attempt: Try }) {
             : <button onClick={act("check_stop")}><Square size={14} />Stop</button>}
         </div>
       </header>
-      {!isOver(check) && (
-        <>
-          <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.state === "running" ? Math.floor(part * 100) : undefined} aria-label={checkNames(check)}><i style={{ width: `${part * 100}%` }} /></div>
-          <div className="numbers small">
-            <strong>{check.state === "running" && all.bytes > 0 ? `${Math.floor(part * 100)} %` : "…"}</strong>
-            <dl>
-              <div><dt>Read</dt><dd>{check.state === "running" ? `${size(done.bytes)} of ${size(all.bytes)}` : "–"}</dd></div>
-              <div><dt>Speed</dt><dd>{check.speed > 0 ? `${size(check.speed)}/s` : "–"}</dd></div>
-              <div><dt>Time left</dt><dd>{check.remaining !== null ? time(check.remaining) : "–"}</dd></div>
-              {all.files > 1 && <div><dt>Files</dt><dd>{done.files.toLocaleString()} of {all.files.toLocaleString()}</dd></div>}
-            </dl>
-          </div>
-          <p className="now"><span>{check.now ?? " "}</span></p>
-        </>
-      )}
+      {!isOver(check) && <Progress check={check} />}
       {!two && check.state !== "failed" && <Promise_ check={check} />}
       <Group check={check} kind="wrong" title="Not what it should be" bad />
       <Group check={check} kind="missing" title="Not there" bad />
@@ -179,7 +184,7 @@ export function Checks({ checks, attempt, drop }: Props) {
           <div className="actions"><button className="main" onClick={pick("files")}>Choose files</button><button onClick={pick("folder")}>A folder</button></div>
         </section>
       )}
-      {checks.toSorted((a, b) => b.id - a.id).map((c) => <One key={c.id} check={c} attempt={attempt} />)}
+      {checks.filter((c) => c.what !== "twins").toSorted((a, b) => b.id - a.id).map((c) => <One key={c.id} check={c} attempt={attempt} />)}
     </div>
   );
 }

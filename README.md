@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, checking files and folders, seeing who uses a file, removing drives, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -13,8 +13,10 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
 - **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
 - **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
+- **Finds what is there twice.** Files with the same content in any folders and drives, compared byte for byte by their BLAKE3 sums, the largest first, with the room they take. It only shows them and deletes nothing.
 - **Says who is in the way.** Which programs use a file, a folder or a whole drive, and one click to close them. A program without a window is only ended after a second click.
 - **Removes drives safely.** Kaeru pauses its own copies first and goes on when the drive is back. If Windows says no, you see why.
+- **Puts folders out of sight.** Drop a folder, and Explorer does not show it any more. One click brings it back, and it is hidden again when Kaeru starts, the screen is locked, Windows ends or nobody is there, as you like. This is order and no lock.
 - **Has again what you copied.** Texts, links, pictures and files, found by typing a few letters, in a small list that `Win+Shift+V` opens over any program. It is off until you turn it on, stays on this computer, and is sealed for your Windows account. What password managers copy is left out, and what looks like a password is hidden.
 - **Asks about names that are taken,** at the end, while everything else goes on. Or it follows a rule: keep, replace, keep the newer one, keep both.
 
@@ -32,11 +34,12 @@ kaeru list
 kaeru pause 3
 kaeru hash model.gguf --sum 8ec1b926…
 kaeru compare D:\models F:\backup\models --content
+kaeru duplicates D:\photos F:\ --from 10
 kaeru who F:\backup
 kaeru eject F: --pause
 ```
 
-`Kaeru.exe --background` starts without a window. *Start with Windows* and *Kaeru in Explorer's menu* ("Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both) are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes them out of Windows again.
+`Kaeru.exe --background` starts without a window. *Start with Windows* and *Kaeru in Explorer's menu* ("Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both) are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes them out of Windows again and shows every folder that Kaeru has hidden.
 
 Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port.
 

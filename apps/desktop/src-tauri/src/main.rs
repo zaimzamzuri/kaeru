@@ -138,6 +138,17 @@ fn open_folder(path: PathBuf) -> Result<(), String> {
     std::process::Command::new("explorer.exe").arg(folder).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// Opens the folder of a file, with the file chosen in it.
+#[tauri::command]
+fn show_file(path: PathBuf) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let file = std::path::absolute(&path).ok().filter(|p| std::fs::symlink_metadata(platform::long(p)).is_ok());
+    let file = file.ok_or(format!("{} is not there any more.", path.display()))?;
+    // No name can have a quotation mark in it.
+    let words = format!("/select,\"{}\"", file.display());
+    std::process::Command::new("explorer.exe").raw_arg(words).spawn().map(drop).map_err(|e| e.to_string())
+}
+
 /// Explorer writes a whole drive as "C:\", and the last two letters of that mean something else here.
 fn whole(path: String) -> PathBuf {
     path.strip_suffix('"').map_or(path.clone(), |f| format!("{f}\\")).into()
@@ -279,8 +290,23 @@ async fn hand_over(home: &Home, wishes: &Wishes) -> Result<(), String> {
 
 /// For whoever removes Kaeru: takes back what it has put into Windows.
 fn clean_up() -> Result<(), String> {
-    platform::autostart(platform::RUN, NAME, None).map_err(|e| e.to_string())?;
-    menus(None).map_err(|e| e.to_string())
+    // A Kaeru with notes of its own, as for a trial, leaves the entries of the usual one alone.
+    if std::env::var_os("KAERU_DATA").is_none_or(|d| d.is_empty()) {
+        platform::autostart(platform::RUN, NAME, None).map_err(|e| e.to_string())?;
+        menus(None).map_err(|e| e.to_string())?;
+    }
+    // Folders that it has hidden would be hard to find without it.
+    let home = Home::usual().map_err(|e| e.to_string())?;
+    if !home.data.join("kaeru.db").is_file() {
+        return Ok(());
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let left = runtime.block_on(async {
+        let (client, _events) = Client::connect_or_start(&home, engine::VERSION).await?;
+        client.call("hide_clear", json!({})).await
+    })?;
+    let left: Vec<&str> = left.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if left.is_empty() { Ok(()) } else { Err(format!("These folders are still hidden:\n{}", left.join("\n"))) }
 }
 
 fn start() -> Result<i32, String> {
@@ -314,6 +340,7 @@ fn start() -> Result<i32, String> {
             system,
             set_system,
             open_folder,
+            show_file,
             first_page,
             quick_close
         ])

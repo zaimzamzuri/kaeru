@@ -15,4 +15,6 @@ export const setSystem = (name: "autostart" | "menu", on: boolean) => tauri.core
 export const firstPage = () => tauri.core.invoke<string | null>("first_page");
 export const quickClose = () => tauri.core.invoke<null>("quick_close");
 export const openFolder = (path: string) => tauri.core.invoke<null>("open_folder", { path });
+/** Opens its folder in Explorer, with the file chosen in it. */
+export const showFile = (path: string) => tauri.core.invoke<null>("show_file", { path });
 export const hear = (what: (e: Happened) => void) => tauri.event.listen("kaeru", (e) => what(e.payload));

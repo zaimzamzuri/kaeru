@@ -34,6 +34,16 @@ impl Other {
         writeln!(self.1, ". ([ScriptBlock]::Create(-join [char[]]({})))", numbers.join(",")).unwrap();
         self.1.flush().unwrap();
     }
+    /// Waits until everything so far has happened, however busy the computer is.
+    fn done(&mut self, place: &Place) {
+        let mark = place.at("done");
+        self.says(&format!("[IO.File]::WriteAllText('{}', '')", mark.display()));
+        let began = Instant::now();
+        while std::fs::remove_file(&mark).is_err() {
+            assert!(began.elapsed() < Duration::from_secs(30), "the other program does nothing");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 impl Drop for Other {
     fn drop(&mut self) {
@@ -71,7 +81,8 @@ fn inside() {
 
     // Nothing is kept before somebody wants it, and nothing is written.
     other.says("$c::SetText('before')");
-    std::thread::sleep(Duration::from_millis(1500));
+    other.done(&place);
+    std::thread::sleep(Duration::from_millis(300));
     assert!(!place.at("data/clips").exists());
     turn(json!({ "on": true }));
 
@@ -92,7 +103,8 @@ fn inside() {
         other.says(&format!(
             "$d = New-Object Windows.Forms.DataObject; $d.SetText('hunter2'); $d.SetData('{mark}', (New-Object IO.MemoryStream(,[byte[]](0,0,0,0)))); $c::SetDataObject($d, $true)"
         ));
-        std::thread::sleep(Duration::from_millis(400));
+        other.done(&place);
+        std::thread::sleep(Duration::from_millis(300));
     }
     // What looks like a password is kept, but neither shown nor found.
     other.says("$c::SetText('Tr0ub4dor&3xyz')");

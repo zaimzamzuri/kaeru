@@ -27,14 +27,17 @@ export type Clips = { clips: Clip[]; found: number; all: number; bytes: number }
 export type ClipWishes = {
   on: boolean; paused: boolean; count: number; days: number; megabytes: number; pictures: boolean; hide: boolean; skip: string[]; keys: string;
 };
-export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean; clipboard: ClipWishes };
+/** When hidden folders are hidden again. `idle` is in minutes, 0 means never. */
+export type HideWishes = { start: boolean; lock: boolean; ends: boolean; idle: number };
+export type HiddenFolder = { id: number; path: string; drive: string; is: "hidden" | "shown" | "away" | "gone" | "another" };
+export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean; clipboard: ClipWishes; hide: HideWishes };
 export type System = { autostart: boolean; menu: boolean; version: string; data: string; keys_wrong: string | null };
 export type Plan = {
   target_drive: string; free: number | null; same_drive: boolean; one_hard_disk: boolean; hard_disk: boolean; usb: boolean;
 };
 export type FoundKind = "sum" | "match" | "wrong" | "missing" | "unread" | "same" | "different" | "only_first" | "only_second";
 export type Check = {
-  id: number; what: "files" | "folders"; files?: string[]; sum?: string; first?: string; second?: string; content?: boolean;
+  id: number; what: "files" | "folders" | "twins"; places?: string[]; twins?: { groups: number; extra: number; bytes: number }; files?: string[]; sum?: string; first?: string; second?: string; content?: boolean;
   state: "queued" | "looking" | "running" | "stopped" | "done" | "failed"; reason: string; all: Count; done: Count; now: string | null;
   speed: number; remaining: number | null; active: number; counts: Partial<Record<FoundKind, number>>; promised: number; unmet: number;
   finished: number | null;
@@ -43,6 +46,8 @@ export type Found = {
   name: string; kind: FoundKind; size: number; modified: number; other: { size: number; modified: number } | null;
   sha256: string | null; blake3: string | null; wanted: string | null; text: string | null; detail: string | null;
 };
+/** Files with the same content. */
+export type Twins = { size: number; files: { path: string; modified: number; names: string[] }[] };
 export type Holder = {
   pid: number; began: string; name: string; path: string | null; kind: "app" | "explorer" | "mine" | "service" | "system";
   window: boolean; can_end: boolean; files: string[]; count: number;
@@ -60,6 +65,6 @@ export type Ejected =
 export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
   | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
-  | { event: "clips" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
+  | { event: "clips" } | { event: "hidden" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "keys"; wrong: string | null } | { event: "quick" } | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

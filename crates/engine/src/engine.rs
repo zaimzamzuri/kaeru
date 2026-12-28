@@ -4,6 +4,7 @@ use crate::VERSION;
 use crate::check::{self, Check, Question};
 use crate::clips::{self, Clips};
 use crate::copy::Wish;
+use crate::hide::{self, Hidden};
 use crate::holders::{self, Search};
 use crate::model::*;
 use crate::run::{End, Live, Now, Runner, free_name, size};
@@ -46,6 +47,8 @@ pub enum Happened {
     },
     /// The clipboard history is another one than before. What is in it is never told here.
     Clips,
+    /// The list of hidden folders, or one of them, has changed.
+    Hidden,
     Settings {
         settings: Settings,
     },
@@ -68,6 +71,8 @@ pub struct Settings {
     /// Say so when a job is over.
     pub notify: bool,
     pub clipboard: clips::Wishes,
+    /// When hidden folders are hidden again.
+    pub hide: hide::Wishes,
 }
 
 impl Default for Settings {
@@ -78,6 +83,7 @@ impl Default for Settings {
             memory: 64,
             notify: true,
             clipboard: Default::default(),
+            hide: Default::default(),
         }
     }
 }
@@ -148,6 +154,7 @@ pub struct Engine {
     next_check: AtomicI64,
     who: Mutex<Option<Arc<Looking>>>,
     pub clips: Arc<Clips>,
+    pub hidden: Arc<Hidden>,
     listeners: Mutex<Vec<Sender<Happened>>>,
     kick: Sender<()>,
     ending: AtomicBool,
@@ -215,6 +222,8 @@ impl Engine {
             }
         }
         let (kick, kicked) = channel();
+        let settings: Settings = settings;
+        let kept = store.setting("hidden")?;
         let engine = Arc::new_cyclic(|me| Engine {
             data: data.into(),
             store,
@@ -230,6 +239,25 @@ impl Engine {
                     }
                 }
             }),
+            hidden: Hidden::new(
+                kept.as_deref(),
+                settings.hide.clone(),
+                {
+                    let me = me.clone();
+                    move |list| {
+                        let me = Weak::<Engine>::upgrade(&me).ok_or("Kaeru ends.")?;
+                        me.store.set_setting("hidden", list)
+                    }
+                },
+                {
+                    let me = me.clone();
+                    move || {
+                        if let Some(me) = Weak::<Engine>::upgrade(&me) {
+                            me.tell(&Happened::Hidden);
+                        }
+                    }
+                },
+            ),
             listeners: Mutex::default(),
             kick,
             ending: AtomicBool::new(false),
@@ -242,6 +270,7 @@ impl Engine {
         if let Err(e) = engine.clips.follow(&engine.settings().clipboard) {
             eprintln!("{e}");
         }
+        engine.hidden.begin();
         engine.wake();
         Ok(engine)
     }
@@ -358,6 +387,10 @@ impl Engine {
                 let (kind, from): (_, Option<usize>) = (given(args, "kind")?, given(args, "from")?);
                 value(self.checking(id()?)?.check.found(kind, from.unwrap_or(0), 200))
             }
+            "check_groups" => {
+                let from: Option<usize> = given(args, "from")?;
+                value(self.checking(id()?)?.check.groups(from.unwrap_or(0), 50))
+            }
             "check_sum" => {
                 let one = self.checking(id()?)?;
                 one.check.promise(&given::<String>(args, "sum")?)?;
@@ -401,6 +434,15 @@ impl Engine {
             "clip_pin" => value(self.clips.pin(id()?, given(args, "on")?)?),
             "clip_delete" => value(self.clips.delete(id()?)?),
             "clips_clear" => value(self.clips.clear(given(args, "pinned")?)?),
+            "hidden" => value(self.hidden.list()),
+            "hide_add" => value(self.hidden.add(&given::<PathBuf>(args, "path")?)?),
+            "hide_set" => value(self.hidden.set(id()?, given(args, "hidden")?)?),
+            "hide_all" => {
+                self.hidden.again();
+                Ok(Value::Null)
+            }
+            "hide_remove" => value(self.hidden.remove(id()?, given::<Option<bool>>(args, "sure")?.unwrap_or(false))?),
+            "hide_clear" => value(self.hidden.clear()?),
             "eject" => {
                 self.eject(&given::<String>(args, "device")?, given::<Option<bool>>(args, "pause")?.unwrap_or(false))
             }
@@ -457,7 +499,9 @@ impl Engine {
         let mut new: Settings = serde_json::from_value(all).map_err(|e| e.to_string())?;
         new.memory = new.memory.clamp(16, 1024);
         new.clipboard = new.clipboard.sane();
+        new.hide.idle = new.hide.idle.min(1440);
         self.clips.follow(&new.clipboard)?;
+        self.hidden.follow(&new.hide);
         self.store.set_setting("settings", &serde_json::to_string(&new).map_err(|e| e.to_string())?)?;
         *self.settings.lock().unwrap() = new.clone();
         self.tell(&Happened::Settings { settings: new.clone() });

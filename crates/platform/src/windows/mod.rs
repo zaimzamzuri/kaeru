@@ -8,6 +8,7 @@ mod file;
 mod keys;
 #[cfg(feature = "lab")]
 pub mod lab;
+mod moments;
 mod process;
 mod seal;
 mod session;
@@ -19,6 +20,7 @@ pub use clips::{Clip, Heard, Picture, Watch};
 pub use drives::{Device, Drive, Kept, drives, let_go};
 pub use file::*;
 pub use keys::{Keys, front, to_front};
+pub use moments::{Moment, Moments};
 pub use process::*;
 pub use seal::{seal, unseal};
 pub use session::*;

@@ -136,7 +136,7 @@ export function App() {
         ) : page.name === "clipboard" ? (
           <Clipboard wishes={settings.clipboard} keysWrong={keysWrong} attempt={attempt} />
         ) : page.name === "tools" ? (
-          <Tools tool={tool} pick={setTool} who={who} attempt={attempt} drop={drop} />
+          <Tools tool={tool} pick={setTool} who={who} checks={[...checks.values()]} hide={settings.hide} attempt={attempt} drop={drop} />
         ) : page.name === "job" && job ? (
           <Detail job={job} attempt={attempt} back={go("transfers")} look={(paths) => attempt(async () => { await ask("who", { paths }); setTool("in_use"); setPage({ name: "tools" }); })} />
         ) : (
@@ -149,7 +149,7 @@ export function App() {
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />
-          <b>{page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : "Let go to copy"}</b>
+          <b>{page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : page.name === "tools" && tool === "duplicates" ? "Let go to look for duplicates" : page.name === "tools" && tool === "hidden" ? "Let go to hide" : "Let go to copy"}</b>
         </div>
       )}
       <div className="toast" role="alert" hidden={!wrong}>

@@ -2,6 +2,7 @@
 
 use crate::show::{size, time, width};
 use engine::check::{Check, Found, Kind, Question, View};
+use engine::twins::Total;
 use serde_json::json;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -97,6 +98,39 @@ pub fn hash(files: Vec<PathBuf>, sum: &str, blake3: bool, json: bool) -> Result<
         }
     }
     Ok(if bad { 3 } else { 0 })
+}
+
+/// Files that are there more than once. It only names them.
+pub fn duplicates(places: Vec<PathBuf>, least: u64, json: bool) -> Result<u8, String> {
+    let (check, view) = run(Question::Twins { places, least })?;
+    let unread = check.found(None, 0, ALL);
+    let groups = check.groups(0, ALL);
+    if json {
+        for group in &groups {
+            println!("{}", serde_json::to_value(group).unwrap_or_default());
+        }
+        println!("{}", json!({ "summary": view }));
+    } else {
+        for group in &groups {
+            println!("{}, {} times", size(group.size), group.files.len());
+            for file in &group.files {
+                println!("  {}", file.path.display());
+                for name in &file.names {
+                    println!("  {}  (the same file under another name)", name.display());
+                }
+            }
+        }
+        for one in &unread {
+            eprintln!("{}: {}", one.name, why(one));
+        }
+        let Total { extra, bytes, .. } = view.twins.unwrap_or_default();
+        match extra {
+            0 => println!("No file is there twice."),
+            1 => println!("1 file is there although another one has the same content. It takes {}.", size(bytes)),
+            n => println!("{n} files are there although others have the same content. They take {}.", size(bytes)),
+        }
+    }
+    Ok(if unread.is_empty() { 0 } else { 3 })
 }
 
 pub fn compare(first: PathBuf, second: PathBuf, content: bool, json: bool) -> Result<u8, String> {

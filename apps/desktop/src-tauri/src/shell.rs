@@ -115,6 +115,15 @@ fn verdict(check: &Value) -> Option<(&'static str, String)> {
         let path = path.as_str().unwrap_or_default();
         Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().into_owned())
     };
+    if check["what"] == "twins" {
+        let bytes = check["twins"]["bytes"].as_u64().unwrap_or(0);
+        return match check["state"].as_str()? {
+            "failed" => Some(("The search for duplicates could not go on", last(&check["places"][0]))),
+            "done" if bytes == 0 => Some(("No file is there twice", last(&check["places"][0]))),
+            "done" => Some(("Kaeru has found duplicates", format!("They take {}.", engine::run::size(bytes)))),
+            _ => None,
+        };
+    }
     let files = check["files"].as_array().map_or(0, Vec::len);
     let name = match files {
         0 => format!("{} and {}", last(&check["first"]), last(&check["second"])),
@@ -393,5 +402,7 @@ mod tests {
         );
         let two = json!({ "state": "done", "first": r"E:\a", "second": r"F:\", "counts": { "same": 3 } });
         assert_eq!(verdict(&two), Some(("The folders are the same", r"a and F:\".into())));
+        let twins = json!({ "what": "twins", "state": "done", "places": [r"E:\a"], "twins": { "bytes": 3u64 << 30 }});
+        assert_eq!(verdict(&twins), Some(("Kaeru has found duplicates", "They take 3.0 GB.".into())));
     }
 }
