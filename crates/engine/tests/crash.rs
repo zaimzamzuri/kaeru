@@ -8,7 +8,7 @@ use engine::copy::{BLOCK, SEGMENT};
 use engine::model::Work;
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Not a test: the engine that the tests below start and kill.
 #[test]
@@ -144,6 +144,12 @@ fn killed_again_and_again_at_random_it_still_comes_to_the_end() {
     // The drive is slowed down, so that there is something to interrupt.
     for wait in [700u64, 1100, 900, 1300, 800] {
         let mut program = place.program(new.take(), &[]);
+        // On a busy computer it takes a while until the job is written down. Before that there is nothing to go on with.
+        let began = Instant::now();
+        while std::fs::read_dir(place.at("to")).unwrap().next().is_none() {
+            assert!(began.elapsed() < Duration::from_secs(60), "it never began");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         std::thread::sleep(Duration::from_millis(wait));
         if program.0.try_wait().unwrap().is_none() {
             program.0.kill().unwrap();
@@ -153,7 +159,19 @@ fn killed_again_and_again_at_random_it_still_comes_to_the_end() {
         assert!(!tree(&place.at("to")).contains_key("huge.bin") || tree(&place.at("to")) == all);
     }
     assert!(place.finish(None, &[]));
-    assert!(tree(&place.at("to")) == all && kills > 2, "{kills}");
+    let there = tree(&place.at("to"));
+    if there != all {
+        let sizes: Vec<_> = there.iter().map(|(name, data)| (name, data.len())).collect();
+        let engine = place.engine();
+        let jobs = engine.call("jobs", &json!({})).unwrap();
+        assert!(jobs[0].is_object(), "after {kills} kills there is {sizes:?} and no job at all");
+        let id = jobs[0]["id"].clone();
+        let job = engine.call("job", &json!({ "id": id })).unwrap();
+        let bad = ["failed", "busy", "skipped"].map(|s| engine.call("items", &json!({ "id": id, "state": s })));
+        let events = engine.call("events", &json!({ "id": id })).unwrap();
+        panic!("after {kills} kills there is {sizes:?}\n{job:#}\n{bad:#?}\n{events:#}");
+    }
+    assert!(kills > 2, "{kills}");
 }
 
 /// After a power cut the end of a file can hold anything. Only what was noted counts.

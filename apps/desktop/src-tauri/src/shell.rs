@@ -1,0 +1,337 @@
+//! The window: when it is there, where it stands, and what is said while it is closed.
+
+use crate::frame::{Area, Frame};
+use crate::{NAME, tray};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::utils::config::Color;
+use tauri::webview::NewWindowResponse;
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+
+const WINDOW: &str = "main";
+/// The colours of the page, so that no white flash comes before it.
+const DAY: Color = Color(0xf3, 0xf5, 0xf3, 0xff);
+const NIGHT: Color = Color(0x0e, 0x10, 0x0f, 0xff);
+
+/// What the window keeps for the next time, in a file of its own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    frame: Option<Frame>,
+    /// The user was told that Kaeru goes on when its window is closed. Once is enough.
+    told: bool,
+}
+
+/// The little that is needed of a job without a window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Brief {
+    pub state: String,
+    pub name: String,
+    pub target: String,
+    pub all: u64,
+    pub settled: u64,
+    pub speed: u64,
+    pub left: Option<i64>,
+}
+
+impl Brief {
+    fn of(job: &Value) -> Brief {
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let names = job["names"].as_array().map_or(0, Vec::len);
+        let first = text(&job["names"][0]);
+        Brief {
+            state: text(&job["state"]),
+            name: if names > 1 { format!("{first} and {} more", names - 1) } else { first },
+            target: text(&job["target"]),
+            all: if job["scanned"] == true { job["tally"]["all"]["bytes"].as_u64().unwrap_or(0) } else { 0 },
+            settled: job["settled"].as_u64().unwrap_or(0),
+            speed: job["speed"].as_u64().unwrap_or(0),
+            left: job["left"].as_i64(),
+        }
+    }
+}
+
+pub struct Shell {
+    data: PathBuf,
+    kept: Mutex<Kept>,
+    jobs: Mutex<BTreeMap<i64, Brief>>,
+    theme: Mutex<String>,
+    notify: AtomicBool,
+    pub ending: AtomicBool,
+    /// The service ends too.
+    pub with_service: AtomicBool,
+}
+
+/// A message of Windows, for when there is no window.
+pub fn tell(text: &str) {
+    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Info).set_title(NAME).set_description(text).show();
+}
+
+fn theme(name: &str) -> Option<Theme> {
+    match name {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    }
+}
+
+fn paint(window: &WebviewWindow) {
+    let dark = window.theme().is_ok_and(|t| t == Theme::Dark);
+    let _ = window.set_background_color(Some(if dark { NIGHT } else { DAY }));
+}
+
+/// What is said about a job that is over or waits, if the window is closed. None: nothing worth a message.
+fn news(before: Option<&Brief>, now: &Brief) -> Option<(&'static str, String)> {
+    // The first time it is heard of it is no news, except when it was done in one go.
+    if before.is_none_or(|b| b.state == now.state) {
+        return None;
+    }
+    let place = Path::new(&now.target).file_name().map_or(now.target.clone(), |n| n.to_string_lossy().into_owned());
+    let title = match now.state.as_str() {
+        "completed" => "Everything is there",
+        "problems" => "Some files could not be copied",
+        "waiting_answer" => "Kaeru needs your answer",
+        "waiting_device" => "Kaeru waits for a drive",
+        "waiting_space" => "Kaeru waits for room",
+        "failed" => "A copy has failed",
+        _ => return None,
+    };
+    Some((title, format!("{} to {place}", now.name)))
+}
+
+impl Shell {
+    pub fn new(data: &Path) -> Shell {
+        let kept = std::fs::read(data.join("window.json"))
+            .ok()
+            .and_then(|t| serde_json::from_slice(&t).ok())
+            .unwrap_or_default();
+        Shell {
+            data: data.into(),
+            kept: Mutex::new(kept),
+            jobs: Mutex::default(),
+            theme: Mutex::new("system".into()),
+            notify: AtomicBool::new(true),
+            ending: AtomicBool::new(false),
+            with_service: AtomicBool::new(false),
+        }
+    }
+
+    fn keep(&self, change: impl FnOnce(&mut Kept)) {
+        let mut kept = self.kept.lock().unwrap();
+        let before = kept.clone();
+        change(&mut kept);
+        if *kept != before
+            && let Ok(text) = serde_json::to_vec(&*kept)
+            && let Err(e) = std::fs::write(self.data.join("window.json"), text)
+        {
+            eprintln!("the place of the window could not be kept: {e}");
+        }
+    }
+
+    pub fn settings(&self, app: &AppHandle, settings: &Value) {
+        let name = settings["theme"].as_str().unwrap_or("system").to_string();
+        self.notify.store(settings["notify"] != false, Ordering::Relaxed);
+        *self.theme.lock().unwrap() = name.clone();
+        let app = app.clone();
+        let _ = app.clone().run_on_main_thread(move || {
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                let _ = window.set_theme(theme(&name));
+                paint(&window);
+            }
+        });
+    }
+
+    pub fn jobs(&self, app: &AppHandle, all: &Value) {
+        let all =
+            all.as_array().into_iter().flatten().filter_map(|j| Some((j["id"].as_i64()?, Brief::of(j)))).collect();
+        *self.jobs.lock().unwrap() = all;
+        self.show(app);
+    }
+
+    pub fn job(&self, app: &AppHandle, job: &Value) {
+        let (id, now) = (job["id"].as_i64().unwrap_or(0), Brief::of(job));
+        let before = self.jobs.lock().unwrap().insert(id, now.clone());
+        self.show(app);
+        if let Some((title, text)) = news(before.as_ref(), &now)
+            && self.notify.load(Ordering::Relaxed)
+            && app.get_webview_window(WINDOW).is_none()
+        {
+            tray::say(app, title, &text);
+        }
+    }
+
+    pub fn gone(&self, app: &AppHandle, id: i64) {
+        self.jobs.lock().unwrap().remove(&id);
+        self.show(app);
+    }
+
+    fn show(&self, app: &AppHandle) {
+        tray::show(app, tray::Look::of(self.jobs.lock().unwrap().values()));
+    }
+
+    pub fn ids(&self, wanted: impl Fn(&str) -> bool) -> Vec<i64> {
+        self.jobs.lock().unwrap().iter().filter(|(_, j)| wanted(&j.state)).map(|(id, _)| *id).collect()
+    }
+
+    fn make(self: &Arc<Self>, app: &AppHandle) -> tauri::Result<WebviewWindow> {
+        let look = self.theme.lock().unwrap().clone();
+        let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
+            .title(NAME)
+            .inner_size(1120.0, 760.0)
+            .min_inner_size(560.0, 440.0)
+            .center()
+            .prevent_overflow()
+            .visible(false)
+            .theme(theme(&look))
+            .background_color(if look == "light" { DAY } else { NIGHT })
+            .general_autofill_enabled(false)
+            .data_directory(self.data.join("webview"))
+            // It shows its own page and nothing else.
+            .on_navigation(|url| {
+                url.host_str() == Some("tauri.localhost") || url.scheme() == "tauri" || url.as_str() == "about:blank"
+            })
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .build()?;
+        paint(&window);
+        self.place(&window);
+        window.on_window_event({
+            let (me, app, window) = (self.clone(), app.clone(), window.clone());
+            move |event| me.happened(&app, &window, event)
+        });
+        Ok(window)
+    }
+
+    /// Puts the window where it was the last time, if that place is still on a screen.
+    fn place(&self, window: &WebviewWindow) {
+        let Some(frame) = self.kept.lock().unwrap().frame else { return };
+        let screens: Vec<Area> = window
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| m.work_area())
+            .map(|a| Area { x: a.position.x, y: a.position.y, width: a.size.width, height: a.size.height })
+            .collect();
+        if !frame.is_within_reach(&screens) {
+            return;
+        }
+        // Twice, because a window that arrives on a screen that is enlarged differently is given another size.
+        for _ in 0..2 {
+            let _ = window.set_position(PhysicalPosition::new(frame.x, frame.y));
+            let _ = window.set_size(PhysicalSize::new(frame.width, frame.height));
+        }
+        if frame.full {
+            let _ = window.maximize();
+        }
+    }
+
+    fn keep_frame(&self, window: &WebviewWindow) {
+        if window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false) {
+            return;
+        }
+        if window.is_maximized().unwrap_or(false) {
+            return self.keep(|k| {
+                if let Some(frame) = &mut k.frame {
+                    frame.full = true;
+                }
+            });
+        }
+        if let (Ok(at), Ok(size)) = (window.outer_position(), window.inner_size()) {
+            self.keep(|k| {
+                k.frame = Some(Frame { x: at.x, y: at.y, width: size.width, height: size.height, full: false })
+            });
+        }
+    }
+
+    fn happened(&self, app: &AppHandle, window: &WebviewWindow, event: &WindowEvent) {
+        let say = |event: Value| drop(window.emit("kaeru", event));
+        match event {
+            WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => say(json!({ "event": "over", "on": true })),
+            WindowEvent::DragDrop(DragDropEvent::Leave) => say(json!({ "event": "over", "on": false })),
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => say(json!({ "event": "drop", "paths": paths })),
+            WindowEvent::ThemeChanged(_) => paint(window),
+            WindowEvent::Focused(false) => self.keep_frame(window),
+            WindowEvent::CloseRequested { .. } => {
+                self.keep_frame(window);
+                if !self.kept.lock().unwrap().told {
+                    self.keep(|k| k.told = true);
+                    tray::say(app, "Kaeru stays beside the clock", "Copies go on. Right-click the frog to quit.");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Shows the window, and makes it if there is none. From any thread.
+pub fn bring(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let shell = app.state::<Arc<Shell>>().inner().clone();
+        let window = match app.get_webview_window(WINDOW) {
+            Some(window) => window,
+            None => match shell.make(&app) {
+                Ok(window) => window,
+                Err(e) => return tell(&format!("The window could not be opened: {e}")),
+            },
+        };
+        let _ = window.show();
+        if window.is_minimized().unwrap_or(false) {
+            let _ = window.unminimize();
+        }
+        let _ = window.set_focus();
+    });
+}
+
+/// Something was chosen in the menu of the frog.
+pub fn chosen(app: &AppHandle, what: &str) {
+    let shell = app.state::<Arc<Shell>>().inner().clone();
+    let each = |what: &'static str, ids: Vec<i64>| {
+        let link = app.state::<Arc<crate::Link>>().inner().clone();
+        tauri::async_runtime::spawn(async move {
+            let Ok(client) = link.client().await else { return };
+            for id in ids {
+                let _ = client.call(what, json!({ "id": id })).await;
+            }
+        });
+    };
+    match what {
+        "open" => bring(app),
+        "pause" => each(
+            "pause",
+            shell.ids(|s| matches!(s, "queued" | "scanning" | "running" | "waiting_device" | "waiting_space")),
+        ),
+        "resume" => each("resume", shell.ids(|s| s == "paused")),
+        "quit" => {
+            shell.with_service.store(true, Ordering::SeqCst);
+            shell.ending.store(true, Ordering::SeqCst);
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                shell.keep_frame(&window);
+            }
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_is_new_is_worth_a_message() {
+        let brief = |state: &str| Brief::of(&json!({ "state": state, "names": ["a", "b"], "target": "E:\\back up" }));
+        let (runs, done) = (brief("running"), brief("completed"));
+        assert_eq!(news(Some(&runs), &done), Some(("Everything is there", "a and 1 more to back up".into())));
+        assert_eq!(news(Some(&done), &done), None);
+        assert_eq!(news(None, &done), None);
+        assert_eq!(news(Some(&runs), &brief("paused")), None, "the user did that");
+        assert!(news(Some(&runs), &brief("waiting_answer")).is_some());
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The window hears what happens. Everything else goes through the few commands in src/main.rs.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

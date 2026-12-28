@@ -103,6 +103,7 @@ named!(Note {
     FolderThere = "folder_there",
     Damaged = "damaged",
     Stays = "stays",
+    Extra = "extra",
     There = "there",
     Other = "other",
 });
@@ -114,7 +115,7 @@ impl Note {
             Note::Busy => "Another program has this file open. Close it there and try again.",
             Note::Denied => "Windows does not let Kaeru use this file.",
             Note::Protected => {
-                "Windows protects this folder. Allow Kaeru in Windows Security, under \"Controlled folder access\", and try again."
+                "Windows protects this folder. Allow kaeru-service.exe in Windows Security, under \"Controlled folder access\", and try again."
             }
             Note::Missing => "It is no longer there.",
             Note::Unreadable => {
@@ -130,6 +131,9 @@ impl Note {
             Note::FolderThere => "There is a folder with this name.",
             Note::Damaged => "What was written is not what was read. Do not trust this drive or its cable.",
             Note::Stays => "The copy is fine, but the original could not be removed.",
+            Note::Extra => {
+                "The copy is fine. The original has extra data that could not be copied along, so it was not removed."
+            }
             Note::There => "A file with this name was there.",
             Note::Other => "Something went wrong.",
         }

@@ -229,7 +229,9 @@ impl Engine {
         };
         let copying = now.as_ref().filter(|n| n.phase == crate::run::Phase::Copying).map_or(0, |n| n.at);
         let checking = now.as_ref().filter(|n| n.phase == crate::run::Phase::Checking).map_or(0, |n| n.size);
-        let settled = (tally.all.bytes - tally.left.bytes + copying.max(checking)).min(tally.all.bytes);
+        // Of a job that rests: what is safe on the disk of a file that it has begun.
+        let begun = if running.is_none() && !job.state.is_over() { self.begun(job.id)? } else { 0 };
+        let settled = (tally.all.bytes - tally.left.bytes + copying.max(checking).max(begun)).min(tally.all.bytes);
         // What it did itself, without what was there already or what an earlier run left.
         let did = tally.done.bytes + copying.max(checking);
         let average = if active > 0 { (did as f64 / active as f64 * 1000.0) as u64 } else { 0 };
@@ -260,6 +262,11 @@ impl Engine {
             kept,
             line,
         })
+    }
+
+    /// Bytes of unfinished copies that are on the disk for certain.
+    fn begun(&self, id: i64) -> Result<u64, String> {
+        Ok(self.store.in_state(id, ItemState::Copying, 0, 1_000)?.iter().map(|i| i.durable).sum())
     }
 
     pub fn view(&self, id: i64) -> Result<View, String> {
@@ -470,7 +477,8 @@ impl Engine {
         }
         // Where the copy is fine and only the original stayed, only that is left to do.
         let failed = self.store.in_state(id, ItemState::Failed, 0, usize::MAX >> 1)?;
-        let stay: Vec<i64> = failed.iter().filter(|i| i.note == Some(Note::Stays)).map(|i| i.id).collect();
+        let stay: Vec<i64> =
+            failed.iter().filter(|i| matches!(i.note, Some(Note::Stays | Note::Extra))).map(|i| i.id).collect();
         if !stay.is_empty() {
             self.store.turn(id, ItemState::Failed, ItemState::Removing, None, &stay)?;
         }
@@ -549,7 +557,7 @@ impl Engine {
         job.options.limit = limit;
         self.store.set_options(id, &job.options)?;
         if let Some(r) = self.running(id) {
-            r.live.control.limit.store(u64::from(limit) * 1_000_000, Ordering::Relaxed);
+            r.live.control.limit.store(u64::from(limit) << 20, Ordering::Relaxed);
         }
         self.tell_job(id);
         Ok(Value::Null)
@@ -704,8 +712,7 @@ impl Engine {
             let ready = here
                 && (job.state == State::WaitingDevice || {
                     let tally = self.store.tally(job.id)?;
-                    let begun: u64 =
-                        self.store.in_state(job.id, ItemState::Copying, 0, 1_000)?.iter().map(|i| i.durable).sum();
+                    let begun = self.begun(job.id)?;
                     let target = job.target.now().unwrap_or_default();
                     platform::free_space(&target).unwrap_or(0) >= tally.left.bytes.saturating_sub(begun)
                 });
@@ -741,7 +748,7 @@ fn people(ticks: u64) -> i64 {
 
 /// Everything that has to happen again and again. With nothing to do it sleeps until somebody wakes it.
 fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
-    let (mut waits, mut woken, mut looked) = (true, true, Instant::now() - LOOK);
+    let (mut waits, mut woken, mut looked, mut noted) = (true, true, Instant::now() - LOOK, Instant::now());
     loop {
         let Some(me) = engine.upgrade() else { return };
         if me.ending.load(Ordering::SeqCst) {
@@ -756,8 +763,18 @@ fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
         }
         let running: Vec<(i64, Arc<Running>)> =
             me.running.lock().unwrap().iter().map(|(id, r)| (*id, r.clone())).collect();
+        let note = noted.elapsed() >= LOOK;
+        if note {
+            noted = Instant::now();
+        }
         for (id, r) in &running {
-            r.speed.lock().unwrap().look(r.live.written.load(Ordering::Relaxed));
+            let mut speed = r.speed.lock().unwrap();
+            speed.look(r.live.written.load(Ordering::Relaxed));
+            if note {
+                // After a sudden end the time that was worked must not be forgotten, or the average would be too good.
+                let _ = me.store.worked(*id, speed.active(), speed.line());
+            }
+            drop(speed);
             // The search for files is over, and its first file is on its way.
             let looking = r.live.now.lock().unwrap().as_ref().is_none_or(|n| n.phase == crate::run::Phase::Looking);
             if !looking && me.store.job(*id).is_ok_and(|j| j.state == State::Scanning) {

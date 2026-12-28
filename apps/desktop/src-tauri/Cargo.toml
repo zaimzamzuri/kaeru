@@ -1,0 +1,26 @@
+[package]
+name = "desktop"
+description = "The window and the frog beside the clock. They only show what the service does."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "Kaeru"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", default-features = false, features = [] }
+
+[dependencies]
+engine.workspace = true
+link.workspace = true
+platform.workspace = true
+rfd = { version = "0.17", default-features = false, features = ["common-controls-v6"] }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", default-features = false, features = ["common-controls-v6", "custom-protocol", "tray-icon", "wry"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

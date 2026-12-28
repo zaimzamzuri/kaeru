@@ -73,7 +73,7 @@ pub struct Live {
 impl Live {
     pub fn new(tally: Tally, kept: u64, limit: u32) -> Live {
         let control = Control::default();
-        control.limit.store(u64::from(limit) * 1_000_000, Ordering::Relaxed);
+        control.limit.store(u64::from(limit) << 20, Ordering::Relaxed);
         Live {
             control,
             tally: Mutex::new(tally),
@@ -115,6 +115,12 @@ fn no_direct(e: &io::Error) -> bool {
 
 /// The way in which a drive that was pulled out answers.
 const GONE: [i32; 20] = [3, 6, 21, 22, 31, 51, 53, 55, 59, 64, 67, 121, 433, 1006, 1117, 1167, 1231, 1232, 1617, 2404];
+
+/// What an extra stream says is seldom more than a line. Larger ones than this are not copied.
+const MOST_EXTRA: u64 = 64 << 20;
+
+/// The stream that says that something came from the internet.
+const MARK: &str = ":Zone.Identifier";
 
 /// A copy of a small file that is whole, but has no name yet.
 struct Ready {
@@ -678,8 +684,15 @@ impl<'a> Runner<'a> {
             path.push(&name);
             std::fs::read(path).map(|data| (name, data))
         };
-        // What one of them says is seldom more than a line. Hundreds of megabytes there are not what a copy is about.
-        list.into_iter().filter(|(_, size)| *size <= 64 << 20).map(read).collect()
+        list.into_iter().filter(|(_, size)| *size <= MOST_EXTRA).map(read).collect()
+    }
+
+    /// Something in the extra streams of the original is not in the copy. The mark that a file came from the internet does
+    /// not count: it says nothing about the file itself.
+    fn lacks_extra(&self, from: &Path) -> bool {
+        let list = platform::streams(from).unwrap_or_default();
+        let holds = self.job.target.volume.streams;
+        list.iter().any(|(name, size)| *size > MOST_EXTRA || !holds && *size > 0 && name != MARK)
     }
 
     /// Gives the copy everything that is not its content, and lets the disk store it.
@@ -782,6 +795,9 @@ impl<'a> Runner<'a> {
             }
         };
         let same = now.same_content(&item.stamp, false) && platform::key_of(&from).ok() == item.source_key;
+        if self.lacks_extra(&from) {
+            return self.meet_fate(item, note(Note::Extra));
+        }
         let gone = if same {
             let _ = platform::unlock(&from);
             std::fs::remove_file(long(&from)).map_err(|e| e.to_string())
@@ -986,8 +1002,15 @@ impl<'a> Runner<'a> {
                 let _ = platform::set_folder_times(&self.to(&item), &item.stamp);
             }
             if self.job.work == Work::Move && item.state == ItemState::Done {
+                let from = self.from(&item);
+                // The extra streams of a folder are never copied.
+                if platform::streams(&from).is_ok_and(|list| list.iter().any(|(name, _)| name != MARK)) {
+                    let text = format!("{} stays: it has extra data that could not be copied along.", self.name(&item));
+                    self.tell("extra", &text)?;
+                    continue;
+                }
                 // Only if nothing is left in it.
-                let _ = std::fs::remove_dir(long(&self.from(&item)));
+                let _ = std::fs::remove_dir(long(&from));
             }
         }
         Ok(())

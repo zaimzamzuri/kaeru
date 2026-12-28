@@ -1,0 +1,24 @@
+# What Kaeru is meant to become
+
+One quiet program for the files on your own computers. It grows in parts, and each part has to be finished before the next one begins.
+
+| Part | State |
+| --- | --- |
+| Copy and move large files so that nothing is lost and a copy goes on after an interruption | **done, version 0.1** |
+| See which program holds a file, safe removal of drives, clipboard history, checksums and comparing folders | planned |
+| Versioned backups with restore | planned, with an existing engine ([decision 6](decisions/0006-proven-engines-later.md)) |
+| Folders in step between your own computers | planned, with an existing engine |
+| A page for the phone, a program for Linux, control for AI agents | planned |
+
+## What it will not be
+
+- no replacement for Explorer
+- no virus scanner and no protection against ransomware by watching programs
+- nothing that needs an account or a server of somebody else
+
+## Rules that hold for every part
+
+1. What the window says is what happened. No made-up progress, no "done" before it is done.
+2. Nothing that belongs to the user is removed before its replacement is safe.
+3. Nothing changes in Windows without being asked for, and everything can be taken back.
+4. Nothing leaves the computer without being asked for.

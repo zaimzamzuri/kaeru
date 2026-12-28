@@ -155,7 +155,8 @@ fn pause_goes_on_where_it_was_and_cancel_leaves_nothing_half_done() {
     let id = start(&engine, &job);
     wait(&engine, id, |j| j["now"]["at"].as_u64().unwrap_or(0) > SEGMENT + 9);
     engine.call("pause", &json!({ "id": id })).unwrap();
-    until(&engine, id, State::Paused);
+    let rests = until(&engine, id, State::Paused);
+    assert!(rests["settled"].as_u64().unwrap() >= SEGMENT, "it hides what it has: {rests:#}");
     assert!(!place.at("to/x.bin").exists() && tree(&place.at("to")).len() == 1);
     engine.call("limit", &json!({ "id": id, "limit": 0 })).unwrap();
     engine.call("resume", &json!({ "id": id })).unwrap();
@@ -305,6 +306,45 @@ fn on_the_same_drive_a_move_copies_nothing() {
     engine.call("answer", &json!({ "id": id, "how": "skip" })).unwrap();
     until(&engine, id, State::Completed);
     assert_eq!(text(&place, "from/x/large.bin"), "another one", "what was left out must stay");
+    engine.close();
+}
+
+/// `KAERU_TEST_DRIVE` names a folder on another drive.
+#[test]
+fn a_move_keeps_an_original_that_has_more_than_the_copy_can_take() {
+    let Ok(other) = std::env::var("KAERU_TEST_DRIVE") else {
+        return println!("not tried: KAERU_TEST_DRIVE is not set");
+    };
+    let (place, away) = (Place::new(), tempfile::tempdir_in(other).unwrap());
+    place.put("from/x/plain", b"plain");
+    place.put("from/x/rich", b"rich");
+    place.put("from/x/heavy", b"heavy");
+    std::fs::write(format!("{}:notes", place.at("from/x/rich").display()), "more").unwrap();
+    std::fs::write(format!("{}:film", place.at("from/x/heavy").display()), bytes(1, 65 << 20)).unwrap();
+    place.put("from/x/told/file", b"file");
+    place.put("from/x/bare/file", b"file");
+    std::fs::write(format!("{}:notes", place.at("from/x/told").display()), "more").unwrap();
+    let engine = place.engine();
+    let new = json!({ "work": "move", "sources": [place.at("from/x")], "target": away.path() });
+    let id = start(&engine, &new);
+    for _ in 0..2 {
+        until(&engine, id, State::Problems);
+        let bad = engine.call("items", &json!({ "id": id, "state": "failed" })).unwrap();
+        assert_eq!(
+            (bad.as_array().unwrap().len(), &bad[0]["name"], &bad[0]["note"]),
+            (1, &json!("x\\heavy"), &json!("extra"))
+        );
+        assert!(
+            place.at("from/x/heavy").exists()
+                && !place.at("from/x/rich").exists()
+                && !place.at("from/x/plain").exists()
+        );
+        assert_eq!(std::fs::read_to_string(format!("{}:notes", away.path().join("x/rich").display())).unwrap(), "more");
+        assert_eq!(std::fs::read(away.path().join("x/heavy")).unwrap(), b"heavy");
+        assert!(place.at("from/x/told").exists() && !place.at("from/x/told/file").exists());
+        assert!(!place.at("from/x/bare").exists() && away.path().join("x/told/file").exists());
+        engine.call("retry", &json!({ "id": id })).unwrap();
+    }
     engine.close();
 }
 

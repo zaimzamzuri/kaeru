@@ -1,0 +1,23 @@
+[package]
+name = "service"
+description = "The program in the background that owns the jobs. Windows and command lines come and go, it stays until its work is done."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kaeru-service"
+path = "src/main.rs"
+
+[dependencies]
+engine.workspace = true
+link.workspace = true
+platform.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

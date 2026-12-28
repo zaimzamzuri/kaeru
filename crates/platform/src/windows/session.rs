@@ -3,15 +3,30 @@
 use super::{letters, read, worked};
 use std::ffi::c_void;
 use std::io;
+use std::os::windows::io::{AsRawHandle, IntoRawHandle};
+use std::os::windows::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::ptr::null_mut;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LocalFree};
-use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation,
 };
-use windows_sys::Win32::Security::{GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_KERNEL_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows_sys::Win32::System::Console::{
+    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::{
+    NIF_INFO, NIIF_LARGE_ICON, NIIF_USER, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -32,13 +47,75 @@ pub fn user() -> io::Result<String> {
         ));
         CloseHandle(token);
         got?;
+        name_of((*room.as_ptr().cast::<TOKEN_USER>()).User.Sid)
+    }
+}
+
+/// # Safety
+/// `sid` has to be one that Windows gave.
+unsafe fn name_of(sid: *mut c_void) -> io::Result<String> {
+    // SAFETY: Windows ends the text with a zero, and it is released after it was read.
+    unsafe {
         let mut text = null_mut();
-        worked(ConvertSidToStringSidW((*room.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text))?;
+        worked(ConvertSidToStringSidW(sid, &mut text))?;
         let end = (0..).take_while(|i| *text.add(*i) != 0).count();
         let out = read(std::slice::from_raw_parts(text, end));
         LocalFree(text.cast());
         Ok(out)
     }
+}
+
+/// Whether the other end of a pipe was made by this user, by an administrator or by the system itself.
+pub fn is_mine(pipe: &impl AsRawHandle) -> io::Result<bool> {
+    let (mut owner, mut description) = (null_mut(), null_mut());
+    // SAFETY: the handle is open as long as it is borrowed; the owner stands inside the description, which is released last.
+    let name = unsafe {
+        let (none, all) = (null_mut(), OWNER_SECURITY_INFORMATION);
+        let e = GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            all,
+            &mut owner,
+            none,
+            null_mut(),
+            null_mut(),
+            &mut description,
+        );
+        if e != 0 {
+            return Err(io::Error::from_raw_os_error(e as i32));
+        }
+        let name = name_of(owner);
+        LocalFree(description);
+        name?
+    };
+    Ok(name == user()? || name == "S-1-5-32-544" || name == "S-1-5-18")
+}
+
+/// Starts a program that goes on when this one ends, and that keeps nothing of it open.
+pub fn start_apart(program: &Path, args: &[&str]) -> io::Result<()> {
+    const DETACHED: u32 = 0x8;
+    const GROUP: u32 = 0x200;
+    const OUT_OF_THE_JOB: u32 = 0x0100_0000;
+    for std in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // Otherwise a script that reads what this program says would wait for the other one too.
+        // SAFETY: only a mark on handles of this program. If there is none, nothing happens.
+        unsafe { SetHandleInformation(GetStdHandle(std), HANDLE_FLAG_INHERIT, 0) };
+    }
+    let start = |flags: u32| {
+        let mut command = Command::new(program);
+        command.args(args).creation_flags(flags).current_dir(program.parent().unwrap_or(Path::new(".")));
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+    };
+    // Some terminals end everything that was started in them. Not all of them let a program out.
+    start(DETACHED | GROUP | OUT_OF_THE_JOB).or_else(|_| start(DETACHED | GROUP))
+}
+
+/// For a program without a console: what goes wrong is written to this file. It starts afresh when it is larger than 1 MB.
+pub fn errors_to(file: &Path) -> io::Result<()> {
+    let old = std::fs::metadata(file).is_ok_and(|m| m.len() > 1 << 20);
+    let log = std::fs::OpenOptions::new().create(true).append(!old).write(true).truncate(old).open(file)?;
+    // SAFETY: the handle stays open until the end of the program, because nobody closes it.
+    worked(unsafe { SetStdHandle(STD_ERROR_HANDLE, log.into_raw_handle()) })
 }
 
 /// Lets only this user and the system itself through a door, whatever Windows would allow by default.
@@ -97,19 +174,46 @@ pub fn stay_awake(yes: bool) {
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | if yes { ES_SYSTEM_REQUIRED } else { 0 }) };
 }
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// How many dots wide the icons beside the clock are.
+pub fn small_icon() -> usize {
+    // SAFETY: a question about a number.
+    usize::try_from(unsafe { GetSystemMetrics(SM_CXSMICON) }).unwrap_or(16)
+}
 
-/// Starts a program quietly together with Windows, or no longer.
-pub fn autostart(name: &str, command: Option<&str>) -> io::Result<()> {
-    let (run, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
+/// Shows a message at the icon beside the clock that belongs to this window of ours. False: there is none.
+pub fn say_beside_the_clock(window: isize, title: &str, text: &str) -> bool {
+    let mut what =
+        NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: window as _, ..Default::default() };
+    (what.uFlags, what.dwInfoFlags) = (NIF_INFO, NIIF_USER | NIIF_LARGE_ICON);
+    let fill = |room: &mut [u16], text: &str| {
+        // The last place stays zero.
+        let room = room.split_last_mut().expect("it has places").1;
+        room.iter_mut().zip(text.encode_utf16()).for_each(|(to, from)| *to = from);
+    };
+    fill(&mut what.szInfoTitle, title);
+    fill(&mut what.szInfo, text);
+    // Whoever made the icon gave it a small number, and does not say which.
+    (0..16).any(|id| {
+        what.uID = id;
+        // SAFETY: the structure is as large as it says and is only read.
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &what) != 0 }
+    })
+}
+
+/// Where Windows looks for what starts together with it, for this user only.
+pub const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Starts a program quietly together with Windows, or no longer. `below` is `RUN`, except in tests.
+pub fn autostart(below: &str, name: &str, command: Option<&str>) -> io::Result<()> {
+    let (run, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(below)?;
     match command {
         Some(command) => run.set_value(name, &command),
         None => gone(run.delete_value(name)),
     }
 }
 
-pub fn autostarts(name: &str) -> Option<String> {
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN).ok()?.get_value(name).ok()
+pub fn autostarts(below: &str, name: &str) -> Option<String> {
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(below).ok()?.get_value(name).ok()
 }
 
 fn gone(result: io::Result<()>) -> io::Result<()> {
@@ -158,10 +262,17 @@ mod tests {
         assert!(first_one(&name) && !first_one(&name));
     }
 
-    /// Below a key of its own, so that the real menu of this user never changes.
+    /// Below a key of its own, so that the real menu and the real start of this user never change.
     #[test]
-    fn the_entry_in_explorers_menu_comes_and_goes_without_a_trace() {
+    fn what_is_put_into_windows_comes_and_goes_without_a_trace() {
         let below = format!(r"Software\KaeruTest{}", std::process::id());
+        let run = format!(r"{below}\Run");
+        assert_eq!(autostarts(&run, "Kaeru"), None);
+        autostart(&run, "Kaeru", Some("\"C:\\a b\\Kaeru.exe\" --background")).unwrap();
+        assert_eq!(autostarts(&run, "Kaeru").as_deref(), Some("\"C:\\a b\\Kaeru.exe\" --background"));
+        autostart(&run, "Kaeru", None).unwrap();
+        autostart(&run, "Kaeru", None).unwrap();
+        assert_eq!(autostarts(&run, "Kaeru"), None);
         let program = Path::new(r"C:\Program Files\Kaeru\Kaeru.exe");
         folder_menu(&below, "KaeruPaste", Some(("Paste with Kaeru", program, "--paste"))).unwrap();
         assert!(has_folder_menu(&below, "KaeruPaste"));

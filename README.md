@@ -1,0 +1,60 @@
+<p align="center"><img src="art/frog.svg" width="120" alt=""></p>
+<h1 align="center">Kaeru</h1>
+
+Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, a pulled plug or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
+
+What works today is the first part: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+
+## What it does
+
+- **Goes on after an interruption.** Every few seconds it makes sure that the data is really on the disk, and only then notes how far it is. After a crash it checks the end of what is there and goes on from that point.
+- **Never shows half a file.** A copy has a hidden name of its own until it is whole. What was there before stays untouched until then.
+- **Moves without risk.** An original is removed only after its copy was read again from the disk, compared, and has its final name.
+- **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
+- **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
+- **Asks about names that are taken,** at the end, while everything else goes on. Or it follows a rule: keep, replace, keep the newer one, keep both.
+
+## The three programs
+
+| Program | What it is |
+| --- | --- |
+| `Kaeru.exe` | the window and the frog beside the clock |
+| `kaeru-service.exe` | does the copying; it starts by itself when it is needed and ends when nothing is left to do |
+| `bin\kaeru.exe` | the command line: `kaeru help` shows everything |
+
+```
+kaeru copy D:\models F:\backup --verify
+kaeru list
+kaeru pause 3
+```
+
+`Kaeru.exe --background` starts without a window. *Start with Windows* and *"Paste with Kaeru" in Explorer* are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes both out of Windows again.
+
+Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port.
+
+## Good to know
+
+- If Windows' *Controlled folder access* is on, it keeps new programs from writing into Documents, Pictures and similar folders. Allow `kaeru-service.exe` in Windows Security to copy into them.
+- Read [what it does not do](docs/limitations.md) before you rely on it.
+- [How fast it is](docs/benchmarks.md), measured. `kaeru bench FROM TO` measures your own disks with files of its own.
+
+## Build it
+
+Rust 1.100 or newer and Node 24 or newer.
+
+```
+cd apps/desktop && npm ci && npm run check && npm test && npm run build && cd ../..
+cargo build --release --workspace
+```
+
+Put `Kaeru.exe` and `kaeru-service.exe` from `target\release` into one folder, and `kaeru-cli.exe` as `kaeru.exe` into a folder `bin` inside it. With the GNU toolchain `WebView2Loader.dll` has to be beside `Kaeru.exe` too.
+
+## Check it
+
+```
+cargo test --workspace
+```
+
+The tests make their own files in the folder for temporary files. They kill the program at every single step of a copy and look whether everything still arrives. To try moves between two real drives, set `KAERU_TEST_DRIVE` to a folder on another drive that tests may use.
+
+[How it is built](docs/architecture.md) · [Why it is built like that](docs/decisions/)

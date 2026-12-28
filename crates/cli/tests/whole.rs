@@ -1,0 +1,145 @@
+//! The three parts together, as real programs: the command line asks, the service works, and it survives being killed.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+struct Place {
+    dir: tempfile::TempDir,
+}
+
+/// The service is no part of this crate, but it is built into the folder beside it.
+fn service() -> PathBuf {
+    let mut at = Path::new(env!("CARGO_BIN_EXE_kaeru-cli"));
+    while let Some(up) = at.parent() {
+        let there = up.join("kaeru-service.exe");
+        if there.is_file() {
+            return there;
+        }
+        at = up;
+    }
+    panic!("build it first: cargo build -p service")
+}
+
+impl Place {
+    fn new() -> Place {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["app/bin", "from", "to"] {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+        }
+        // As it is put together for the user.
+        std::fs::copy(service(), dir.path().join("app/kaeru-service.exe")).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_kaeru-cli"), dir.path().join("app/bin/kaeru.exe")).unwrap();
+        Place { dir }
+    }
+    fn at(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+    fn command(&self, words: &[&str]) -> Command {
+        let mut command = Command::new(self.at("app/bin/kaeru.exe"));
+        command.args(words).current_dir(self.dir.path()).env("KAERU_DATA", self.at("data"));
+        command
+    }
+    fn kaeru(&self, words: &[&str]) -> Output {
+        self.command(words).output().unwrap()
+    }
+    fn lines(&self, words: &[&str]) -> Vec<Value> {
+        let out = self.kaeru(words);
+        let text = String::from_utf8_lossy(&out.stdout);
+        text.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|_| panic!("{words:?}: {text}"))).collect()
+    }
+    fn number_of_the_service(&self) -> Option<u32> {
+        // By its path: there can be a real one beside this one.
+        let ask = format!(
+            "Get-Process kaeru-service -EA 0 | Where-Object Path -eq '{}' | ForEach-Object Id",
+            self.at("app/kaeru-service.exe").display()
+        );
+        let ask = ask.replace('/', "\\");
+        let out = Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = self.kaeru(&["quit"]);
+        let began = Instant::now();
+        while std::fs::remove_file(self.at("app/kaeru-service.exe")).is_err()
+            && began.elapsed() < Duration::from_secs(10)
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn bytes(size: usize) -> Vec<u8> {
+    let mut x = 88_172_645_463_325_252u64;
+    (0..size / 8)
+        .flat_map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x.to_le_bytes()
+        })
+        .collect()
+}
+
+#[test]
+fn a_copy_goes_on_after_the_service_was_killed() {
+    let place = Place::new();
+    let data = bytes(200 << 20);
+    std::fs::write(place.at("from/large.bin"), &data).unwrap();
+    let new = place.lines(&["copy", "from/large.bin", "to", "--limit", "40", "--detach", "--json"]);
+    assert_eq!(new[0]["options"]["limit"], 40);
+    // A point is noted at least every three seconds.
+    std::thread::sleep(Duration::from_millis(4_200));
+    let service = place.number_of_the_service().expect("it runs");
+    assert!(Command::new("taskkill").args(["/F", "/PID", &service.to_string()]).output().unwrap().status.success());
+    assert!(!place.at("to/large.bin").exists());
+    // The next command starts it again, and it goes on without being told to.
+    place.kaeru(&["limit", "1", "0"]);
+    let seen = place.lines(&["watch", "1", "--json"]);
+    let last = seen.last().unwrap();
+    assert_eq!(last["state"], "completed", "{last:#}");
+    assert!(last["kept"].as_u64().unwrap() >= 32 << 20, "it began at the beginning: {last:#}");
+    assert!(last["active"].as_i64().unwrap() >= 3_000, "it forgot how long it worked before: {last:#}");
+    assert!(std::fs::read(place.at("to/large.bin")).unwrap() == data);
+    let shown = place.kaeru(&["show", "1"]);
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.contains("did not have to be copied again") && shown.contains("ended suddenly"), "{shown}");
+}
+
+#[test]
+fn what_it_says_and_how_it_ends() {
+    let place = Place::new();
+    std::fs::write(place.at("from/a.txt"), "one").unwrap();
+    // The end of a program that is asked in a script comes at once, although the service stays.
+    let began = Instant::now();
+    let out = place.kaeru(&["copy", "from\\a.txt", "to"]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("1 file (3 B) copied"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(began.elapsed() < Duration::from_secs(10), "it held on to the service");
+    std::fs::write(place.at("from/a.txt"), "another").unwrap();
+    let out = place.kaeru(&["copy", "from/a.txt", "to"]);
+    assert_eq!(out.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kaeru answer 2"));
+    assert_eq!(place.kaeru(&["answer", "2", "both"]).status.code(), Some(0));
+    assert_eq!(place.lines(&["watch", "2", "--json"]).last().unwrap()["state"], "completed");
+    assert_eq!(std::fs::read_to_string(place.at("to/a (2).txt")).unwrap(), "another");
+    assert_eq!(place.lines(&["list", "--json"])[0].as_array().unwrap().len(), 2);
+    for (words, code) in [
+        (&["fly"][..], 2),
+        (&["copy", "x"], 2),
+        (&["pause"], 2),
+        (&["pause", "99"], 1),
+        (&["copy", "none", "to"], 1),
+        (&["help"], 0),
+    ] {
+        assert_eq!(place.kaeru(words).status.code(), Some(code), "{words:?}");
+    }
+}

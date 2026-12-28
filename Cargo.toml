@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/platform", "crates/engine", "crates/link", "crates/cli"]
+members = ["crates/platform", "crates/engine", "crates/link", "crates/service", "crates/cli", "apps/desktop/src-tauri"]
 # The window needs the system's web view and is built when the app is put together: cargo build -p desktop
-default-members = ["crates/platform", "crates/engine", "crates/link", "crates/cli"]
+default-members = ["crates/platform", "crates/engine", "crates/link", "crates/service", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"

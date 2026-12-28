@@ -1,0 +1,47 @@
+# How Kaeru is built
+
+```
+ Kaeru.exe             bin\kaeru.exe
+ window, frog          command line
+      \                    /
+       lines of JSON through a named pipe,
+       open for this user only
+                |
+       kaeru-service.exe
+       crates/engine     queue, copying, notes (SQLite)
+       crates/platform   Windows: files, disks, clipboard
+```
+
+| Folder | What is in it |
+| --- | --- |
+| `crates/platform` | everything that is particular to Windows, and nearly all unsafe code |
+| `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
+| `crates/link` | the pipe and its messages |
+| `crates/service` | the program that owns the jobs |
+| `crates/cli` | the command line and `kaeru bench` |
+| `apps/desktop` | the window (React) and its program (Tauri) |
+
+## One large file
+
+1. The room for the whole file is reserved under a hidden name, `.<job>-<file>.kaeru`, in the folder where the file will be.
+2. Three threads work side by side: read, sum up, write. Blocks are 8 MB. Every 32 MB get a BLAKE3 sum of their own. Reading and writing go past Windows' cache where the drive allows it. If source and target are on the same hard disk, it fills all its memory first and then writes, so that the head of the disk does not jump.
+3. At most every three seconds or 2 GB comes a **point**: the file is flushed to the disk, and only then "safe up to here", with the sums, goes into the database, which is flushed as well.
+4. When all is written: size and time of the original are compared once more, on request the whole copy is read again and compared, then it gets its times, attributes and extra streams.
+5. In one step the hidden file gets its real name. If that name was taken meanwhile, it asks.
+
+After a sudden end the last two segments before the point are read again and compared with their sums. If they are damaged it goes back further, in the worst case to the beginning. If the original has changed, it begins anew.
+
+Files up to 4 MB are copied in groups of 64, with one flush of the notes for each group.
+
+## States of a job
+
+`queued → scanning → running → completed`, or `problems` when some files could not be copied.
+On the way: `stopping → paused`, `waiting_device`, `waiting_space`, `waiting_answer`, `cancelled`, `failed`. `State::may_become` in `crates/engine/src/model.rs` holds every allowed step.
+
+## The pipe
+
+One JSON value on each line. `{"id":1,"cmd":"jobs","args":{}}` gets `{"id":1,"ok":[…]}` or `{"id":1,"error":"…"}`. After `listen` come events such as `{"event":"job","job":{…}}`. Windows lets nobody but the same user and the system open it, and nobody from another computer. The other side checks who made the pipe before it says anything.
+
+## When the service runs
+
+It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.
