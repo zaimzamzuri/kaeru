@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, checking files and folders, seeing who uses a file, and removing drives. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, checking files and folders, seeing who uses a file, removing drives, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -15,6 +15,7 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
 - **Says who is in the way.** Which programs use a file, a folder or a whole drive, and one click to close them. A program without a window is only ended after a second click.
 - **Removes drives safely.** Kaeru pauses its own copies first and goes on when the drive is back. If Windows says no, you see why.
+- **Has again what you copied.** Texts, links, pictures and files, found by typing a few letters, in a small list that `Win+Shift+V` opens over any program. It is off until you turn it on, stays on this computer, and is sealed for your Windows account. What password managers copy is left out, and what looks like a password is hidden.
 - **Asks about names that are taken,** at the end, while everything else goes on. Or it follows a rule: keep, replace, keep the newer one, keep both.
 
 ## The three programs

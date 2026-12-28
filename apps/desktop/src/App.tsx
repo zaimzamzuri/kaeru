@@ -1,7 +1,8 @@
-import { ArrowLeftRight, Settings as Gear, ShieldCheck, Wrench } from "lucide-react";
+import { ArrowLeftRight, ClipboardList, Settings as Gear, ShieldCheck, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ask, firstPage, hear } from "./bridge";
+import { ask, firstPage, hear, system } from "./bridge";
 import { Checks } from "./Check";
+import { Clipboard } from "./Clipboard";
 import { Detail } from "./Detail";
 import { isAtWork, needsYou } from "./format";
 import { Frog } from "./Frog";
@@ -11,9 +12,9 @@ import { type Tool, Tools } from "./Tools";
 import { Transfers } from "./Transfers";
 import type { Check, Job, Settings as Wishes, Who } from "./types";
 
-type Name = "transfers" | "check" | "tools" | "settings";
+type Name = "transfers" | "check" | "clipboard" | "tools" | "settings";
 export type Page = { name: Name } | { name: "job"; id: number };
-const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["check", "Check", ShieldCheck], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
+const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["check", "Check", ShieldCheck], ["clipboard", "Clipboard", ClipboardList], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
 /** Runs something the user asked for, and says so if it does not work. */
 export type Try = (work: () => Promise<unknown>) => Promise<boolean>;
 
@@ -23,6 +24,8 @@ export function App() {
   const [who, setWho] = useState<Who | null>(null);
   const [tool, setTool] = useState<Tool>("in_use");
   const [settings, setSettings] = useState<Wishes | null>(null);
+  /** Why the keys for the clipboard do not work, if they do not. */
+  const [keysWrong, setKeysWrong] = useState<string | null>(null);
   const [page, setPage] = useState<Page>({ name: "transfers" });
   const [wish, setWish] = useState<Wish | null>(null);
   const [over, setOver] = useState(false);
@@ -46,11 +49,12 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
-      const [all, seen, who, wishes] = await Promise.all([ask<Job[]>("jobs"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings")]);
+      const [all, seen, who, wishes, here] = await Promise.all([ask<Job[]>("jobs"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system()]);
       setJobs(new Map(all.map((j) => [j.id, j])));
       setChecks(new Map(seen.map((c) => [c.id, c])));
       setWho(who);
       setSettings(wishes);
+      setKeysWrong(here.keys_wrong);
       setAway(null);
     } catch (e) {
       setAway(String(e));
@@ -73,6 +77,7 @@ export function App() {
       else if (e.event === "who") setWho((w) => (w && w.id > e.who.id ? w : e.who));
       else if (e.event === "show") show(e.page);
       else if (e.event === "settings") setSettings(e.settings);
+      else if (e.event === "keys") setKeysWrong(e.wrong);
       else if (e.event === "afresh") void load();
       else if (e.event === "link") e.up ? void load() : setAway(e.why ?? "Kaeru's service has ended.");
       else if (e.event === "over") setOver(e.on);
@@ -125,9 +130,11 @@ export function App() {
             <button className="main" onClick={() => attempt(() => ask("hello")).then((fine) => (fine ? load() : undefined))}>Start it</button>
           </div>
         ) : !jobs || !settings ? null : page.name === "settings" ? (
-          <Settings settings={settings} attempt={attempt} />
+          <Settings settings={settings} keysWrong={keysWrong} attempt={attempt} />
         ) : page.name === "check" ? (
           <Checks checks={[...checks.values()]} attempt={attempt} drop={drop} />
+        ) : page.name === "clipboard" ? (
+          <Clipboard wishes={settings.clipboard} keysWrong={keysWrong} attempt={attempt} />
         ) : page.name === "tools" ? (
           <Tools tool={tool} pick={setTool} who={who} attempt={attempt} drop={drop} />
         ) : page.name === "job" && job ? (

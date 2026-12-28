@@ -40,9 +40,46 @@ impl Frame {
     }
 }
 
+/// A screen: all of it, the part that windows can use, and how much it is enlarged.
+pub type Screen = (Area, Area, f64);
+
+/// Where a small window of this size goes that belongs to the mouse: beside it, and as a whole on its screen.
+pub fn beside(mouse: (i32, i32), size: (f64, f64), screens: impl Iterator<Item = Screen>) -> Option<(i32, i32)> {
+    let far = |v: i32, from: i32, long: u32| {
+        let last = i64::from(from) + i64::from(long) - 1;
+        (i64::from(from) - i64::from(v)).max(i64::from(v) - last).max(0)
+    };
+    let (_, room, by) =
+        screens.min_by_key(|(all, ..)| far(mouse.0, all.x, all.width) + far(mouse.1, all.y, all.height))?;
+    let inside = |v: i32, from: i32, long: u32, needs: f64| {
+        let most = i64::from(from) + i64::from(long) - (needs * by) as i64 - (12.0 * by) as i64;
+        i64::from(v).min(most).max(i64::from(from)) as i32
+    };
+    let gap = (12.0 * by) as i32;
+    Some((
+        inside(mouse.0.saturating_add(gap), room.x, room.width, size.0),
+        inside(mouse.1.saturating_add(gap), room.y, room.height, size.1),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_window_stays_on_the_screen_of_the_mouse() {
+        // Below each there is a taskbar.
+        let screen = |x, width, height, bar, by| {
+            (Area { x, y: 0, width, height }, Area { x, y: 0, width, height: height - bar }, by)
+        };
+        let (one, two) = (screen(0, 1920, 1080, 40, 1.0), screen(1920, 3840, 2160, 60, 1.5));
+        let at = |x, y| beside((x, y), (400.0, 500.0), [one, two].into_iter()).unwrap();
+        assert_eq!(at(100, 100), (112, 112));
+        assert_eq!(at(1900, 1070), (1920 - 412, 1040 - 512), "also from the taskbar below");
+        assert_eq!(at(1930, 50), (1948, 68));
+        assert_eq!(at(5700, 2000), (5760 - 618, 2100 - 768));
+        assert_eq!(beside((5, 5), (400.0, 500.0), std::iter::empty()), None);
+    }
 
     #[test]
     fn a_window_comes_back_only_where_somebody_can_reach_it() {

@@ -122,6 +122,12 @@ export function stateText(job: Job): string {
   }
 }
 
+/** The name of a key, as the desktop program understands it. Null: it cannot be used, or it only goes with others. */
+export function keyName(code: string): string | null {
+  const found = code.match(/^(?:Key([A-Z])|Digit([0-9])|(F[0-9]{1,2}|Space|Insert|Delete|Home|End|PageUp|PageDown))$/);
+  return found ? (found[1] ?? found[2] ?? found[3]) : null;
+}
+
 /** `E:` or `\\server\share`. */
 export const drive = (path: string) => path.match(/^([a-z]:|\\\\[^\\]+\\[^\\]+)/i)?.[1] ?? path;
 export const leaf = (path: string) => path.replace(/\\+$/, "").split("\\").at(-1) || path;

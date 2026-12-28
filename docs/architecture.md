@@ -33,6 +33,10 @@ After a sudden end the last two segments before the point are read again and com
 
 Files up to 4 MB are copied in groups of 64, with one flush of the notes for each group.
 
+## What was copied
+
+`platform::Watch` hears that the clipboard has changed, `engine/clips.rs` decides whether it is wanted, seals it and keeps it in `clips\clips.db`, a database of its own beside the notes. What is larger than 256 KB is a sealed file beside it. The list is in memory, so a search takes no time. [Decision 8](decisions/0008-what-was-copied.md) says who can read it.
+
 ## States of a job
 
 `queued → scanning → running → completed`, or `problems` when some files could not be copied.

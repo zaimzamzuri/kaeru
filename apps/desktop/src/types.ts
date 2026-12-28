@@ -18,8 +18,17 @@ export type Item = {
   note: string | null; text: string | null; detail: string | null; path: string | null;
 };
 export type Entry = { at: number; kind: string; text: string };
-export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean };
-export type System = { autostart: boolean; menu: boolean; version: string; data: string };
+export type ClipKind = "text" | "link" | "picture" | "files";
+export type Clip = {
+  id: number; at: number; pinned: boolean; bytes: number; kind: ClipKind; text: string; more: boolean; hidden: boolean;
+  from: string | null; program: string | null; width: number; height: number; files: number; rich: boolean;
+};
+export type Clips = { clips: Clip[]; found: number; all: number; bytes: number };
+export type ClipWishes = {
+  on: boolean; paused: boolean; count: number; days: number; megabytes: number; pictures: boolean; hide: boolean; skip: string[]; keys: string;
+};
+export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean; clipboard: ClipWishes };
+export type System = { autostart: boolean; menu: boolean; version: string; data: string; keys_wrong: string | null };
 export type Plan = {
   target_drive: string; free: number | null; same_drive: boolean; one_hard_disk: boolean; hard_disk: boolean; usb: boolean;
 };
@@ -51,6 +60,6 @@ export type Ejected =
 export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
   | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
-  | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
+  | { event: "clips" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
-  | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };
+  | { event: "keys"; wrong: string | null } | { event: "quick" } | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

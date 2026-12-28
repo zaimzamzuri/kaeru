@@ -4,10 +4,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod frame;
+mod quick;
 mod shell;
 mod tray;
 
 use link::{Client, Home};
+use quick::Quick;
 use serde_json::{Value, json};
 use shell::Shell;
 use std::path::{Path, PathBuf};
@@ -83,7 +85,7 @@ fn start_command(program: &Path) -> String {
 }
 
 #[tauri::command]
-fn system(home: State<'_, Home>) -> Result<Value, String> {
+fn system(home: State<'_, Home>, quick: State<'_, Arc<Quick>>) -> Result<Value, String> {
     let ours = start_command(&this_program()?);
     Ok(json!({
         "autostart": platform::autostarts(platform::RUN, NAME).is_some_and(|c| c == ours),
@@ -92,7 +94,14 @@ fn system(home: State<'_, Home>) -> Result<Value, String> {
             && platform::has_menu(platform::CLASSES, THINGS, WHO),
         "version": engine::VERSION,
         "data": home.data,
+        "keys_wrong": quick.wrong(),
     }))
+}
+
+/// The small list is done.
+#[tauri::command]
+fn quick_close(app: AppHandle) -> Result<(), String> {
+    app.clone().run_on_main_thread(move || quick::close(&app, true)).map_err(|e| e.to_string())
 }
 
 /// The entries in Explorer's menu, or none of them any more.
@@ -110,7 +119,7 @@ fn first_page(shell: State<'_, Arc<Shell>>) -> Option<String> {
 }
 
 #[tauri::command]
-fn set_system(home: State<'_, Home>, name: String, on: bool) -> Result<Value, String> {
+fn set_system(home: State<'_, Home>, quick: State<'_, Arc<Quick>>, name: String, on: bool) -> Result<Value, String> {
     let program = this_program()?;
     match name.as_str() {
         "autostart" => platform::autostart(platform::RUN, NAME, on.then(|| start_command(&program)).as_deref()),
@@ -118,7 +127,7 @@ fn set_system(home: State<'_, Home>, name: String, on: bool) -> Result<Value, St
         _ => return Err(format!("Kaeru does not know \"{name}\".")),
     }
     .map_err(|e| e.to_string())?;
-    system(home)
+    system(home, quick)
 }
 
 #[tauri::command]
@@ -203,6 +212,7 @@ async fn grant(client: &Client, wishes: &Wishes) -> Result<Option<&'static str>,
 /// Keeps the way to the service open and tells everybody what happens there. It starts the service again if it ended.
 async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
     let shell = app.state::<Arc<Shell>>().inner().clone();
+    let quick = app.state::<Arc<Quick>>().inner().clone();
     let mut wait = Duration::from_millis(500);
     while !shell.ending.load(Ordering::SeqCst) {
         let found = Client::connect_or_start(&home, engine::VERSION).await;
@@ -221,6 +231,7 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                 let _ = app.emit("kaeru", json!({ "event": "link", "up": true }));
                 if let Ok(settings) = client.call("settings", json!({})).await {
                     shell.settings(&app, &settings);
+                    quick.follow(&app, &settings);
                 }
                 shell.jobs(&app, &client.call("jobs", json!({})).await.unwrap_or_default());
                 while let Some(event) = events.recv().await {
@@ -232,7 +243,10 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                             }
                             shell::bring(&app);
                         }
-                        Some("settings") => shell.settings(&app, &event["settings"]),
+                        Some("settings") => {
+                            shell.settings(&app, &event["settings"]);
+                            quick.follow(&app, &event["settings"]);
+                        }
                         Some("job") => shell.job(&app, &event["job"]),
                         Some("gone") => shell.gone(&app, event["id"].as_i64().unwrap_or(0)),
                         Some("check") => shell.check(&app, &event["check"]),
@@ -291,8 +305,18 @@ fn start() -> Result<i32, String> {
     let app = tauri::Builder::default()
         .manage(link.clone())
         .manage(shell.clone())
+        .manage(Arc::new(Quick::default()))
         .manage(home.clone())
-        .invoke_handler(tauri::generate_handler![ask, choose, clipboard, system, set_system, open_folder, first_page])
+        .invoke_handler(tauri::generate_handler![
+            ask,
+            choose,
+            clipboard,
+            system,
+            set_system,
+            open_folder,
+            first_page,
+            quick_close
+        ])
         .on_menu_event(|app, event| shell::chosen(app, event.id().as_ref()))
         .build(tauri::generate_context!())
         .map_err(|e| format!("The window could not be prepared: {e}"))?;

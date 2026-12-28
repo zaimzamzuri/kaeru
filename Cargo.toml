@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 blake3 = "1"
+png = "0.18"
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "io-util", "net"] }
 tempfile = "3"
@@ -42,6 +43,14 @@ debug = false
 [profile.dev.package.blake3]
 opt-level = 3
 [profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
 opt-level = 3
 [profile.dev.package.libsqlite3-sys]
 opt-level = 2

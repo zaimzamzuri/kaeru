@@ -12,7 +12,7 @@ use tauri::utils::config::Color;
 use tauri::webview::NewWindowResponse;
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    WebviewWindowBuilder, WindowEvent, Wry,
 };
 
 const WINDOW: &str = "main";
@@ -84,7 +84,7 @@ fn theme(name: &str) -> Option<Theme> {
     }
 }
 
-fn paint(window: &WebviewWindow) {
+pub fn paint(window: &WebviewWindow) {
     let dark = window.theme().is_ok_and(|t| t == Theme::Dark);
     let _ = window.set_background_color(Some(if dark { NIGHT } else { DAY }));
 }
@@ -171,9 +171,9 @@ impl Shell {
         *self.theme.lock().unwrap() = name.clone();
         let app = app.clone();
         let _ = app.clone().run_on_main_thread(move || {
-            if let Some(window) = app.get_webview_window(WINDOW) {
+            for window in app.webview_windows().values() {
                 let _ = window.set_theme(theme(&name));
-                paint(&window);
+                paint(window);
             }
         });
     }
@@ -220,14 +220,10 @@ impl Shell {
         self.jobs.lock().unwrap().iter().filter(|(_, j)| wanted(&j.state)).map(|(id, _)| *id).collect()
     }
 
-    fn make(self: &Arc<Self>, app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    /// What all windows of Kaeru have in common.
+    pub fn page<'a>(&self, app: &'a AppHandle, window: &str, page: &str) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
         let look = self.theme.lock().unwrap().clone();
-        let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
-            .title(NAME)
-            .inner_size(1120.0, 760.0)
-            .min_inner_size(560.0, 440.0)
-            .center()
-            .prevent_overflow()
+        WebviewWindowBuilder::new(app, window, WebviewUrl::App(page.into()))
             .visible(false)
             .theme(theme(&look))
             .background_color(if look == "light" { DAY } else { NIGHT })
@@ -238,6 +234,16 @@ impl Shell {
                 url.host_str() == Some("tauri.localhost") || url.scheme() == "tauri" || url.as_str() == "about:blank"
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
+    }
+
+    fn make(self: &Arc<Self>, app: &AppHandle) -> tauri::Result<WebviewWindow> {
+        let window = self
+            .page(app, WINDOW, "index.html")
+            .title(NAME)
+            .inner_size(1120.0, 760.0)
+            .min_inner_size(560.0, 440.0)
+            .center()
+            .prevent_overflow()
             .build()?;
         paint(&window);
         self.place(&window);

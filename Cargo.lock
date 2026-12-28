@@ -676,6 +676,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "platform",
+ "png",
  "rusqlite",
  "serde",
  "serde_json",

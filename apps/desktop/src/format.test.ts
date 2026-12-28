@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { drive, ejectSays, helps, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
+import { drive, ejectSays, helps, keyName, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
 import type { Check, Holder, Job, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
@@ -22,6 +22,11 @@ test("a check never says that something is fine when it is not", () => {
   const two = { what: "folders" } as const;
   expect([mood({ same: 4 }, two), mood({ same: 4, only_first: 1 }, two), mood({ same: 4, unread: 1 }, two)]).toEqual(["happy", "asks", "asks"]);
   expect(mood({ match: 1 }, { state: "stopped" })).toBe("asleep");
+});
+
+test("keys as the desktop program understands them", () => {
+  expect(["KeyV", "Digit7", "F12", "PageUp", "Space"].map(keyName)).toEqual(["V", "7", "F12", "PageUp", "Space"]);
+  expect(["ShiftLeft", "MetaLeft", "Enter", "Escape", "Tab", "Numpad1", "KeyÄ"].map(keyName)).toEqual(Array(7).fill(null));
 });
 
 test("a job is at 100 % when it is over, and not before", () => {

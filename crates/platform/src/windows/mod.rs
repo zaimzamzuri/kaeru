@@ -2,17 +2,25 @@
 #![allow(unsafe_code)]
 
 mod clipboard;
+mod clips;
 mod drives;
 mod file;
+mod keys;
+#[cfg(feature = "lab")]
+pub mod lab;
 mod process;
+mod seal;
 mod session;
 mod uses;
 mod volume;
 
 pub use clipboard::clipboard_files;
+pub use clips::{Clip, Heard, Picture, Watch};
 pub use drives::{Device, Drive, Kept, drives, let_go};
 pub use file::*;
+pub use keys::{Keys, front, to_front};
 pub use process::*;
+pub use seal::{seal, unseal};
 pub use session::*;
 pub use uses::*;
 use volume::ask as only_ask_device;

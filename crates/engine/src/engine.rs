@@ -2,6 +2,7 @@
 
 use crate::VERSION;
 use crate::check::{self, Check, Question};
+use crate::clips::{self, Clips};
 use crate::copy::Wish;
 use crate::holders::{self, Search};
 use crate::model::*;
@@ -43,6 +44,8 @@ pub enum Happened {
     Who {
         who: Box<holders::View>,
     },
+    /// The clipboard history is another one than before. What is in it is never told here.
+    Clips,
     Settings {
         settings: Settings,
     },
@@ -64,11 +67,18 @@ pub struct Settings {
     pub memory: u32,
     /// Say so when a job is over.
     pub notify: bool,
+    pub clipboard: clips::Wishes,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: "system".into(), options: Options::default(), memory: 64, notify: true }
+        Settings {
+            theme: "system".into(),
+            options: Options::default(),
+            memory: 64,
+            notify: true,
+            clipboard: Default::default(),
+        }
     }
 }
 
@@ -137,6 +147,7 @@ pub struct Engine {
     checks: Mutex<BTreeMap<i64, Arc<Checking>>>,
     next_check: AtomicI64,
     who: Mutex<Option<Arc<Looking>>>,
+    pub clips: Arc<Clips>,
     listeners: Mutex<Vec<Sender<Happened>>>,
     kick: Sender<()>,
     ending: AtomicBool,
@@ -211,6 +222,14 @@ impl Engine {
             checks: Mutex::default(),
             next_check: AtomicI64::new(1),
             who: Mutex::default(),
+            clips: Clips::new(data, {
+                let me = me.clone();
+                move || {
+                    if let Some(me) = Weak::<Engine>::upgrade(&me) {
+                        me.tell(&Happened::Clips);
+                    }
+                }
+            }),
             listeners: Mutex::default(),
             kick,
             ending: AtomicBool::new(false),
@@ -219,6 +238,10 @@ impl Engine {
         });
         let me = Arc::downgrade(&engine);
         std::thread::Builder::new().name("beat".into()).spawn(move || beat(&me, &kicked)).map_err(|e| e.to_string())?;
+        // Without a clipboard history everything else still works.
+        if let Err(e) = engine.clips.follow(&engine.settings().clipboard) {
+            eprintln!("{e}");
+        }
         engine.wake();
         Ok(engine)
     }
@@ -367,6 +390,17 @@ impl Engine {
             "who_close" => value(self.let_go_of(args, platform::ask_to_close)?),
             "who_end" => value(self.let_go_of(args, platform::end)?),
             "drives" => value(self.drives()?),
+            "clips" => {
+                let search: Option<String> = given(args, "search")?;
+                let from: Option<usize> = given(args, "from")?;
+                value(self.clips.list(&search.unwrap_or_default(), given(args, "kind")?, from.unwrap_or(0))?)
+            }
+            "clip_copy" => value(self.clips.copy(id()?, given::<Option<bool>>(args, "plain")?.unwrap_or(false))?),
+            "clip_text" => value(self.clips.text(id()?)?),
+            "clip_small" => value(self.clips.small(id()?)?),
+            "clip_pin" => value(self.clips.pin(id()?, given(args, "on")?)?),
+            "clip_delete" => value(self.clips.delete(id()?)?),
+            "clips_clear" => value(self.clips.clear(given(args, "pinned")?)?),
             "eject" => {
                 self.eject(&given::<String>(args, "device")?, given::<Option<bool>>(args, "pause")?.unwrap_or(false))
             }
@@ -412,10 +446,18 @@ impl Engine {
     fn set(&self, args: &Value) -> Answer {
         let mut all = value(self.settings())?;
         if let (Some(all), Some(new)) = (all.as_object_mut(), args.as_object()) {
-            all.extend(new.clone());
+            for (name, new) in new {
+                match (all.get_mut(name).and_then(Value::as_object_mut), new.as_object()) {
+                    // Of a group only what was named.
+                    (Some(old), Some(new)) => old.extend(new.clone()),
+                    _ => drop(all.insert(name.clone(), new.clone())),
+                }
+            }
         }
         let mut new: Settings = serde_json::from_value(all).map_err(|e| e.to_string())?;
         new.memory = new.memory.clamp(16, 1024);
+        new.clipboard = new.clipboard.sane();
+        self.clips.follow(&new.clipboard)?;
         self.store.set_setting("settings", &serde_json::to_string(&new).map_err(|e| e.to_string())?)?;
         *self.settings.lock().unwrap() = new.clone();
         self.tell(&Happened::Settings { settings: new.clone() });

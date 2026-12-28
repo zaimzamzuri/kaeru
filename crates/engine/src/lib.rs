@@ -2,6 +2,7 @@
 
 mod breaks;
 pub mod check;
+pub mod clips;
 pub mod copy;
 pub mod engine;
 pub mod holders;

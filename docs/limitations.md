@@ -9,6 +9,9 @@
 - **Not every program that uses something can be found.** Programs of an administrator, services and parts of Windows show with their files, but not with a folder they only stand in. Drivers never show.
 - **Kaeru ends no part of Windows, no service and no program of an administrator,** and never closes a single file inside another program.
 - **Removing a drive** was tried up to the moment at which Windows is asked, and not with a real drive.
+- **The clipboard history listens only while Kaeru runs.** It keeps at most 32 MB of one entry, and of a program's own formats only text, its looks, pictures and names of files.
+- **What looks like a password is guessed.** A password made of plain words is not hidden. Leave out the program it comes from, or pause.
+- **A program can be left out only if Windows still knows it** when something was copied. Some close too quickly for that.
 - **Links and junctions are left out** and named, because following them could go in circles.
 - **Files with holes and compressed files** become ordinary ones and can take more room.
 - **A disk that lies about flushing** can lose more than the last seconds when the power fails. Kaeru finds damage in the last 64 MB before a point by itself. Turn on *Read every copy again* if you want to be certain of all of it.
