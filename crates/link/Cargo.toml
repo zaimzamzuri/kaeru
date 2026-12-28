@@ -1,0 +1,5 @@
+[package]
+name = "link"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

@@ -1,0 +1,804 @@
+//! All jobs together: which of them runs now, what others can ask for, and what they hear about.
+
+use crate::VERSION;
+use crate::copy::Wish;
+use crate::model::*;
+use crate::run::{End, Live, Now, Runner, free_name, size};
+use crate::speed::Speed;
+use crate::store::Store;
+use platform::Kind;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, Weak};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// While something runs, everybody hears this often about it.
+const BEAT: Duration = Duration::from_millis(250);
+/// While something waits for a drive or for room, it is looked for this often.
+const LOOK: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Happened {
+    Job {
+        job: Box<View>,
+    },
+    Gone {
+        id: i64,
+    },
+    Settings {
+        settings: Settings,
+    },
+    /// Somebody wants to see the window.
+    Show,
+    /// The engine ends.
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: String,
+    /// What a new job begins with.
+    pub options: Options,
+    /// Megabytes for the buffers of one job.
+    pub memory: u32,
+    /// Say so when a job is over.
+    pub notify: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { theme: "system".into(), options: Options::default(), memory: 64, notify: true }
+    }
+}
+
+/// A job as others see it.
+#[derive(Debug, Clone, Serialize)]
+pub struct View {
+    pub id: i64,
+    pub work: Work,
+    pub state: State,
+    pub reason: String,
+    pub names: Vec<String>,
+    pub sources: Vec<PathBuf>,
+    pub target: PathBuf,
+    pub target_drive: String,
+    pub options: Options,
+    pub created: i64,
+    pub started: Option<i64>,
+    pub finished: Option<i64>,
+    pub scanned: bool,
+    pub tally: Tally,
+    /// Bytes of everything that is settled, and of the file that is being copied.
+    pub settled: u64,
+    pub now: Option<Now>,
+    pub speed: u64,
+    pub average: u64,
+    /// Milliseconds.
+    pub left: Option<i64>,
+    pub active: i64,
+    pub kept: u64,
+    /// Kilobytes in a second, over the time at work.
+    pub line: Vec<u32>,
+}
+
+struct Running {
+    live: Arc<Live>,
+    speed: Mutex<Speed>,
+    /// The disks it uses, and whether each of them can only do one thing at a time.
+    claims: Vec<(String, bool)>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+pub struct Engine {
+    pub data: PathBuf,
+    store: Store,
+    running: Mutex<BTreeMap<i64, Arc<Running>>>,
+    listeners: Mutex<Vec<Sender<Happened>>>,
+    kick: Sender<()>,
+    ending: AtomicBool,
+    settings: Mutex<Settings>,
+    me: Weak<Engine>,
+}
+
+type Answer = Result<Value, String>;
+
+fn given<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
+    serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null))
+        .map_err(|e| format!("\"{name}\" is not right: {e}"))
+}
+
+fn value(v: impl Serialize) -> Answer {
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+fn claims(job: &Job) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for volume in job.roots.iter().map(|r| &r.from.volume).chain([&job.target.volume]) {
+        // A disk that does not say what it is counts as one with a moving head.
+        let slow = volume.spins != Some(false) && volume.kind != Kind::Network;
+        let disks: Vec<String> = if volume.disks.is_empty() {
+            vec![volume.id.clone()]
+        } else {
+            volume.disks.iter().map(|d| format!("disk {d}")).collect()
+        };
+        for disk in disks {
+            match out.iter_mut().find(|c| c.0 == disk) {
+                Some(claim) => claim.1 |= slow,
+                None => out.push((disk, slow)),
+            }
+        }
+    }
+    out
+}
+
+/// Whether a job can run beside these others without both becoming slower.
+fn fits(wanted: &[(String, bool)], others: &[&[(String, bool)]]) -> bool {
+    wanted.iter().all(|(disk, slow)| {
+        let same: Vec<bool> = others.iter().flat_map(|c| c.iter()).filter(|c| c.0 == *disk).map(|c| c.1).collect();
+        same.is_empty() || !slow && same.len() < 2 && !same.contains(&true)
+    })
+}
+
+impl Engine {
+    /// Opens the notes in this folder and goes on with what was left.
+    pub fn open(data: &Path) -> Result<Arc<Engine>, String> {
+        std::fs::create_dir_all(data).map_err(|e| format!("{}: {e}", data.display()))?;
+        let store = Store::open(&data.join("kaeru.db"))?;
+        let settings = store.setting("settings")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        for job in store.jobs()? {
+            match job.state {
+                State::Running | State::Scanning => {
+                    store.tell(
+                        job.id,
+                        "sudden_end",
+                        "Kaeru or the computer ended suddenly. It goes on from where it was.",
+                    )?;
+                    store.set_state(job.id, State::Queued, "")?;
+                }
+                State::Stopping => drop(store.set_state(job.id, State::Paused, "")?),
+                _ => {}
+            }
+        }
+        let (kick, kicked) = channel();
+        let engine = Arc::new_cyclic(|me| Engine {
+            data: data.into(),
+            store,
+            running: Mutex::default(),
+            listeners: Mutex::default(),
+            kick,
+            ending: AtomicBool::new(false),
+            settings: Mutex::new(settings),
+            me: me.clone(),
+        });
+        let me = Arc::downgrade(&engine);
+        std::thread::Builder::new().name("beat".into()).spawn(move || beat(&me, &kicked)).map_err(|e| e.to_string())?;
+        engine.wake();
+        Ok(engine)
+    }
+
+    pub fn listen(&self) -> Receiver<Happened> {
+        let (tell, hear) = channel();
+        self.listeners.lock().unwrap().push(tell);
+        hear
+    }
+
+    pub fn tell(&self, what: &Happened) {
+        self.listeners.lock().unwrap().retain(|l| l.send(what.clone()).is_ok());
+    }
+
+    fn tell_job(&self, id: i64) {
+        if let Ok(job) = self.view(id) {
+            self.tell(&Happened::Job { job: Box::new(job) });
+        }
+    }
+
+    fn wake(&self) {
+        let _ = self.kick.send(());
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().unwrap().clone()
+    }
+
+    /// Nothing is at work and nothing waits.
+    pub fn is_idle(&self) -> bool {
+        self.running.lock().unwrap().is_empty()
+            && self.store.jobs().is_ok_and(|jobs| {
+                !jobs.iter().any(|j| j.state == State::Queued || j.state.waits() || j.state.is_at_work())
+            })
+    }
+
+    // What others see
+
+    fn view_of(&self, job: Job) -> Result<View, String> {
+        let running = self.running.lock().unwrap().get(&job.id).cloned();
+        let (tally, now, speed, active, line, kept) = match &running {
+            Some(r) => {
+                let speed = r.speed.lock().unwrap();
+                let (tally, now) = (r.live.tally.lock().unwrap().clone(), r.live.now.lock().unwrap().clone());
+                (tally, now, speed.now(), speed.active(), speed.line().to_vec(), r.live.kept.load(Ordering::Relaxed))
+            }
+            None => (self.store.tally(job.id)?, None, 0, job.active, job.history, job.kept),
+        };
+        let copying = now.as_ref().filter(|n| n.phase == crate::run::Phase::Copying).map_or(0, |n| n.at);
+        let checking = now.as_ref().filter(|n| n.phase == crate::run::Phase::Checking).map_or(0, |n| n.size);
+        let settled = (tally.all.bytes - tally.left.bytes + copying.max(checking)).min(tally.all.bytes);
+        // What it did itself, without what was there already or what an earlier run left.
+        let did = tally.done.bytes + copying.max(checking);
+        let average = if active > 0 { (did as f64 / active as f64 * 1000.0) as u64 } else { 0 };
+        let pace = if speed > 0 { speed } else { average };
+        let left = (running.is_some() && job.scanned && pace > 0)
+            .then(|| ((tally.all.bytes - settled) as f64 / pace as f64 * 1000.0) as i64);
+        Ok(View {
+            id: job.id,
+            work: job.work,
+            state: job.state,
+            reason: job.reason,
+            names: job.roots.iter().map(|r| r.name.clone()).collect(),
+            sources: job.roots.iter().map(|r| r.from.shown()).collect(),
+            target: job.target.now().unwrap_or_else(|| job.target.shown()),
+            target_drive: job.target.drive(),
+            options: job.options,
+            created: job.created,
+            started: job.started,
+            finished: job.finished,
+            scanned: job.scanned,
+            tally,
+            settled,
+            now,
+            speed,
+            average,
+            left,
+            active,
+            kept,
+            line,
+        })
+    }
+
+    pub fn view(&self, id: i64) -> Result<View, String> {
+        self.view_of(self.store.job(id)?)
+    }
+
+    // What others can ask for
+
+    pub fn call(&self, what: &str, args: &Value) -> Answer {
+        let id = || given::<i64>(args, "id");
+        match what {
+            "hello" => Ok(json!({ "version": VERSION, "data": self.data })),
+            "show" => {
+                self.tell(&Happened::Show);
+                Ok(Value::Null)
+            }
+            "jobs" => value(self.store.jobs()?.into_iter().map(|j| self.view_of(j)).collect::<Result<Vec<_>, _>>()?),
+            "job" => value(self.view(id()?)?),
+            "create" => {
+                let new: NewJob = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+                value(self.create(new)?)
+            }
+            "plan" => self.plan(given(args, "sources")?, given(args, "target")?),
+            "pause" => self.pause(id()?),
+            "resume" => self.resume(id()?),
+            "cancel" => self.cancel(id()?),
+            "retry" => self.retry(id()?, given::<Option<bool>>(args, "online")?.unwrap_or(false)),
+            "again" => self.again(id()?),
+            "first" => {
+                self.store.first(id()?)?;
+                self.wake();
+                Ok(Value::Null)
+            }
+            "forget" => self.forget(id()?),
+            "forget_finished" => {
+                for job in
+                    self.store.jobs()?.into_iter().filter(|j| matches!(j.state, State::Completed | State::Cancelled))
+                {
+                    self.forget(job.id)?;
+                }
+                Ok(Value::Null)
+            }
+            "answer" => {
+                let only: Option<Vec<i64>> = given(args, "items")?;
+                self.answer(id()?, given(args, "how")?, &only.unwrap_or_default())
+            }
+            "limit" => self.limit(id()?, given(args, "limit")?),
+            "items" => self.items(args),
+            "events" => value(self.store.events(id()?)?),
+            "settings" => value(self.settings()),
+            "set" => self.set(args),
+            other => Err(format!("Kaeru does not know \"{other}\".")),
+        }
+    }
+
+    fn set(&self, args: &Value) -> Answer {
+        let mut all = value(self.settings())?;
+        if let (Some(all), Some(new)) = (all.as_object_mut(), args.as_object()) {
+            all.extend(new.clone());
+        }
+        let mut new: Settings = serde_json::from_value(all).map_err(|e| e.to_string())?;
+        new.memory = new.memory.clamp(16, 1024);
+        self.store.set_setting("settings", &serde_json::to_string(&new).map_err(|e| e.to_string())?)?;
+        *self.settings.lock().unwrap() = new.clone();
+        self.tell(&Happened::Settings { settings: new.clone() });
+        value(new)
+    }
+
+    /// Looks at the wish of the user before anything is written: whether it is possible at all, and what it is about.
+    fn check(&self, work: Work, sources: &[PathBuf], target: &Path) -> Result<(Vec<Root>, Place), String> {
+        let whole = |p: &Path| std::path::absolute(platform::plain(p)).map_err(|e| format!("{}: {e}", p.display()));
+        if sources.is_empty() {
+            return Err("Choose what to copy first.".into());
+        }
+        if target.as_os_str().is_empty() {
+            return Err("Choose where it goes first.".into());
+        }
+        let target = whole(target)?;
+        let place = Place::of(&target).map_err(|_| format!("The drive of {} is not connected.", target.display()))?;
+        if platform::look(&target).is_ok() && !platform::long(&target).is_dir() {
+            return Err(format!("{} is a file. Choose a folder.", target.display()));
+        }
+        let inside = |inner: &Path, outer: &Path| {
+            let small = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+            let (inner, outer) = (small(inner), small(outer));
+            inner == outer || inner.starts_with(&format!("{outer}\\"))
+        };
+        let mut roots: Vec<Root> = Vec::new();
+        for source in sources {
+            let source = whole(source)?;
+            let meta = std::fs::symlink_metadata(platform::long(&source))
+                .map_err(|_| format!("{} is not there.", source.display()))?;
+            if meta.is_dir() && inside(&target, &source) {
+                return Err(format!("{} cannot go into itself.", source.display()));
+            }
+            let from = Place::of(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+            let mut name = match source.file_name() {
+                Some(name) => name.to_string_lossy().into_owned(),
+                // A whole drive becomes a folder with its name.
+                None if from.volume.label.is_empty() => {
+                    source.to_string_lossy().chars().filter(|c| c.is_alphanumeric()).collect()
+                }
+                None => from.volume.label.clone(),
+            };
+            let beside = source.parent().is_some_and(|p| inside(p, &target) && inside(&target, p));
+            if beside && work == Work::Move {
+                return Err(format!("{} is there already.", source.display()));
+            }
+            if beside {
+                name = free_name(&target.join(&name)).file_name().unwrap_or_default().to_string_lossy().into_owned();
+            }
+            while roots.iter().any(|r| r.name.eq_ignore_ascii_case(&name)) {
+                // Two things with one name, from two places.
+                let (stem, ending) =
+                    name.rsplit_once('.').map_or((name.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+                let (stem, n) = stem
+                    .strip_suffix(')')
+                    .and_then(|s| s.rsplit_once(" ("))
+                    .and_then(|(s, n)| Some((s, n.parse::<u32>().ok()? + 1)))
+                    .unwrap_or((stem, 2));
+                name = format!("{stem} ({n}){ending}");
+            }
+            roots.push(Root { from, name });
+        }
+        Ok((roots, place))
+    }
+
+    fn plan(&self, sources: Vec<PathBuf>, target: PathBuf) -> Answer {
+        let (roots, place) = self.check(Work::Copy, &sources, &target)?;
+        let slow = |v: &platform::Volume| v.spins == Some(true);
+        let one_disk = roots.iter().any(|r| r.from.volume.disks.iter().any(|d| place.volume.disks.contains(d)));
+        Ok(json!({
+            "target_drive": place.drive(),
+            "free": platform::free_space(&target).ok(),
+            "same_drive": roots.iter().all(|r| r.from.volume.id == place.volume.id),
+            "one_hard_disk": one_disk && slow(&place.volume),
+            "hard_disk": slow(&place.volume),
+            "usb": place.volume.usb,
+        }))
+    }
+
+    pub fn create(&self, new: NewJob) -> Result<View, String> {
+        let (roots, target) = self.check(new.work, &new.sources, &new.target)?;
+        let id = self.store.add_job(&new, &roots, &target)?;
+        self.wake();
+        self.tell_job(id);
+        self.view(id)
+    }
+
+    fn state(&self, id: i64, next: State, reason: &str) -> Result<(), String> {
+        if !self.store.set_state(id, next, reason)? {
+            let was = self.store.job(id)?.state;
+            return Err(format!(
+                "This job is {} and cannot become {}.",
+                was.text().replace('_', " "),
+                next.text().replace('_', " ")
+            ));
+        }
+        self.tell_job(id);
+        Ok(())
+    }
+
+    fn running(&self, id: i64) -> Option<Arc<Running>> {
+        self.running.lock().unwrap().get(&id).cloned()
+    }
+
+    fn pause(&self, id: i64) -> Answer {
+        if let Some(r) = self.running(id) {
+            self.state(id, State::Stopping, "")?;
+            r.live.control.want(Wish::Pause);
+        } else {
+            self.state(id, State::Paused, "")?;
+        }
+        Ok(Value::Null)
+    }
+
+    fn resume(&self, id: i64) -> Answer {
+        self.state(id, State::Queued, "")?;
+        self.wake();
+        Ok(Value::Null)
+    }
+
+    fn cancel(&self, id: i64) -> Answer {
+        if let Some(r) = self.running(id) {
+            self.state(id, State::Stopping, "")?;
+            r.live.control.want(Wish::Cancel);
+            return Ok(Value::Null);
+        }
+        let job = self.store.job(id)?;
+        self.state(id, State::Cancelled, "")?;
+        // If the drive is not there, neither are the unfinished copies.
+        let live = Live::new(Tally::default(), 0, 0);
+        if let Ok(runner) = Runner::new(&self.store, &live, job, 0) {
+            runner.drop_parts()?;
+        }
+        Ok(Value::Null)
+    }
+
+    /// Once more, for what did not work. `online`: also what has to be downloaded first.
+    fn retry(&self, id: i64, online: bool) -> Answer {
+        let mut job = self.store.job(id)?;
+        if !job.state.may_become(State::Queued) {
+            return Err("There is nothing to try again.".into());
+        }
+        if online {
+            job.options.online = true;
+            self.store.set_options(id, &job.options)?;
+        }
+        // Where the copy is fine and only the original stayed, only that is left to do.
+        let failed = self.store.in_state(id, ItemState::Failed, 0, usize::MAX >> 1)?;
+        let stay: Vec<i64> = failed.iter().filter(|i| i.note == Some(Note::Stays)).map(|i| i.id).collect();
+        if !stay.is_empty() {
+            self.store.turn(id, ItemState::Failed, ItemState::Removing, None, &stay)?;
+        }
+        self.store.turn(id, ItemState::Failed, ItemState::Waiting, None, &[])?;
+        self.store.turn(id, ItemState::Busy, ItemState::Waiting, None, &[])?;
+        self.resume(id)
+    }
+
+    /// The same wish as a new job.
+    fn again(&self, id: i64) -> Answer {
+        let job = self.store.job(id)?;
+        let sources = job.roots.iter().map(|r| r.from.now().unwrap_or_else(|| r.from.shown())).collect();
+        let target = job.target.now().unwrap_or_else(|| job.target.shown());
+        value(self.create(NewJob { work: job.work, sources, target, options: job.options })?)
+    }
+
+    fn forget(&self, id: i64) -> Answer {
+        if !self.store.job(id)?.state.is_over() {
+            return Err("Cancel this job first.".into());
+        }
+        self.store.forget(id)?;
+        self.tell(&Happened::Gone { id });
+        Ok(Value::Null)
+    }
+
+    fn answer(&self, id: i64, how: IfExists, only: &[i64]) -> Answer {
+        let next = |state, decision| (state, decision);
+        let (state, decision) = match how {
+            IfExists::Ask => return Err("Choose what to do.".into()),
+            IfExists::Skip => next(ItemState::Skipped, None),
+            IfExists::Replace => next(ItemState::Waiting, Some(Decision::Replace)),
+            IfExists::Both => next(ItemState::Waiting, Some(Decision::Both)),
+            IfExists::Newer => return self.answer_newer(id, only),
+        };
+        self.store.turn(id, ItemState::Question, state, decision, only)?;
+        self.answered(id)
+    }
+
+    fn answer_newer(&self, id: i64, only: &[i64]) -> Answer {
+        let job = self.store.job(id)?;
+        let target = job.target.now().ok_or("The drive is not connected.")?;
+        let (mut newer, mut older) = (Vec::new(), Vec::new());
+        for item in self.store.in_state(id, ItemState::Question, 0, usize::MAX >> 1)? {
+            if !only.is_empty() && !only.contains(&item.id) {
+                continue;
+            }
+            let there = platform::look(&target.join(&job.roots[item.root].name).join(&item.path));
+            if there.is_ok_and(|t| item.stamp.modified <= t.modified) {
+                older.push(item.id)
+            } else {
+                newer.push(item.id)
+            }
+        }
+        if !newer.is_empty() {
+            self.store.turn(id, ItemState::Question, ItemState::Waiting, Some(Decision::Replace), &newer)?;
+        }
+        if !older.is_empty() {
+            self.store.turn(id, ItemState::Question, ItemState::Skipped, None, &older)?;
+        }
+        self.answered(id)
+    }
+
+    fn answered(&self, id: i64) -> Answer {
+        if let Some(r) = self.running(id) {
+            // It finds the answered files by itself before it ends.
+            *r.live.tally.lock().unwrap() = self.store.tally(id)?;
+            self.tell_job(id);
+        } else if self.store.job(id)?.state == State::WaitingAnswer {
+            self.resume(id)?;
+        }
+        Ok(Value::Null)
+    }
+
+    fn limit(&self, id: i64, limit: u32) -> Answer {
+        let mut job = self.store.job(id)?;
+        job.options.limit = limit;
+        self.store.set_options(id, &job.options)?;
+        if let Some(r) = self.running(id) {
+            r.live.control.limit.store(u64::from(limit) * 1_000_000, Ordering::Relaxed);
+        }
+        self.tell_job(id);
+        Ok(Value::Null)
+    }
+
+    /// Files of a job in one state, a page at a time.
+    fn items(&self, args: &Value) -> Answer {
+        let (id, state): (i64, ItemState) = (given(args, "id")?, given(args, "state")?);
+        let from: Option<usize> = given(args, "from")?;
+        let job = self.store.job(id)?;
+        let target = job.target.now();
+        let show = |i: Item| {
+            let name = if i.path.is_empty() {
+                job.roots[i.root].name.clone()
+            } else {
+                format!("{}\\{}", job.roots[i.root].name, i.path)
+            };
+            let there = (state == ItemState::Question)
+                .then(|| platform::look(&target.as_ref()?.join(&name)).ok())
+                .flatten()
+                .map(|t| json!({ "size": t.size, "modified": people(t.modified) }));
+            json!({
+                "id": i.id, "name": name, "size": i.stamp.size, "modified": people(i.stamp.modified), "there": there,
+                "note": i.note, "text": i.note.map(Note::explain), "detail": i.detail,
+            })
+        };
+        value(self.store.in_state(id, state, from.unwrap_or(0), 200)?.into_iter().map(show).collect::<Vec<_>>())
+    }
+
+    // What runs
+
+    /// Starts everything that can run now.
+    fn start(&self) -> Result<(), String> {
+        for job in self.store.jobs()?.into_iter().filter(|j| j.state == State::Queued) {
+            if self.ending.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let wanted = claims(&job);
+            {
+                let running = self.running.lock().unwrap();
+                let others: Vec<&[(String, bool)]> = running.values().map(|r| r.claims.as_slice()).collect();
+                if running.contains_key(&job.id) || !fits(&wanted, &others) {
+                    continue;
+                }
+            }
+            self.launch(job, wanted)?;
+        }
+        Ok(())
+    }
+
+    fn launch(&self, job: Job, claims: Vec<(String, bool)>) -> Result<(), String> {
+        let id = job.id;
+        let tally = self.store.tally(id)?;
+        let live = Arc::new(Live::new(tally, job.kept, job.options.limit));
+        let speed = Mutex::new(Speed::new(job.active, job.history.clone()));
+        let running = Arc::new(Running { live: live.clone(), speed, claims, thread: Mutex::default() });
+        self.running.lock().unwrap().insert(id, running.clone());
+        let begins = if job.scanned { State::Running } else { State::Scanning };
+        if !self.store.set_state(id, begins, "")? {
+            self.running.lock().unwrap().remove(&id);
+            return Ok(());
+        }
+        self.tell_job(id);
+        let Some(me) = self.me.upgrade() else { return Ok(()) };
+        let memory = (self.settings().memory as usize) << 20;
+        let thread = std::thread::Builder::new().name(format!("job {id}")).spawn(move || {
+            platform::stay_awake(true);
+            let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                match Runner::new(&me.store, &live, job, memory) {
+                    Ok(runner) => runner.run(),
+                    Err(end) => end,
+                }
+            }));
+            platform::stay_awake(false);
+            me.ended(id, end.unwrap_or_else(|_| End::Broken("Kaeru made a mistake here.".into())));
+        });
+        match thread {
+            Ok(thread) => *running.thread.lock().unwrap() = Some(thread),
+            Err(e) => self.ended(id, End::Broken(e.to_string())),
+        }
+        Ok(())
+    }
+
+    fn ended(&self, id: i64, end: End) {
+        let Some(running) = self.running.lock().unwrap().remove(&id) else { return };
+        {
+            let mut speed = running.speed.lock().unwrap();
+            speed.look(running.live.written.load(Ordering::Relaxed));
+            let _ = self.store.worked(id, speed.active(), speed.line());
+        }
+        let wish = running.live.control.wish();
+        let result = match &end {
+            _ if wish == Wish::Cancel => {
+                let job = self.store.job(id);
+                job.and_then(|job| match Runner::new(&self.store, &running.live, job, 0) {
+                    Ok(runner) => runner.drop_parts(),
+                    Err(_) => Ok(()),
+                })
+                .and_then(|()| self.finish(id, State::Cancelled, "", "Cancelled. What was finished stays."))
+            }
+            End::Stopped if wish == Wish::Quit => self.finish(id, State::Queued, "", ""),
+            End::Stopped => self.finish(id, State::Paused, "", "Paused."),
+            End::Done => self.finish(id, State::Completed, "", "Everything is there."),
+            End::Problems => self.finish(
+                id,
+                State::Problems,
+                "Some files could not be copied.",
+                "Finished, but some files could not be copied.",
+            ),
+            End::Questions => {
+                let ask = "Files with these names are there already. Choose what to do with them.";
+                self.finish(id, State::WaitingAnswer, ask, "Everything else is done. Some names were taken.")
+            }
+            End::Device(drive) => {
+                let text = format!("{drive} is not connected. Connect it, and the copy goes on by itself.");
+                self.finish(id, State::WaitingDevice, &text, &text)
+            }
+            End::Space(bytes) => {
+                let text = format!(
+                    "There is not enough room: {} more are needed. It goes on by itself when there is.",
+                    size(*bytes)
+                );
+                self.finish(id, State::WaitingSpace, &text, &text)
+            }
+            End::Broken(why) => self.finish(id, State::Failed, why, why),
+        };
+        if let Err(e) = result {
+            eprintln!("job {id}: {e}");
+        }
+        self.wake();
+    }
+
+    fn finish(&self, id: i64, state: State, reason: &str, event: &str) -> Result<(), String> {
+        let was = self.store.job(id)?.state;
+        // Somebody paused it at the very moment at which it was done.
+        if was == State::Stopping || was != state {
+            self.store.set_state(id, state, reason)?;
+        }
+        if !event.is_empty() {
+            self.store.tell(id, state.text(), event)?;
+        }
+        self.tell_job(id);
+        Ok(())
+    }
+
+    /// Looks whether what a job waits for is there now.
+    fn look_again(&self) -> Result<bool, String> {
+        let mut waits = false;
+        for job in self.store.jobs()?.into_iter().filter(|j| j.state.waits()) {
+            waits = true;
+            let here = job.target.now().is_some() && job.roots.iter().all(|r| r.from.now().is_some());
+            let ready = here
+                && (job.state == State::WaitingDevice || {
+                    let tally = self.store.tally(job.id)?;
+                    let begun: u64 =
+                        self.store.in_state(job.id, ItemState::Copying, 0, 1_000)?.iter().map(|i| i.durable).sum();
+                    let target = job.target.now().unwrap_or_default();
+                    platform::free_space(&target).unwrap_or(0) >= tally.left.bytes.saturating_sub(begun)
+                });
+            if ready {
+                self.store.tell(job.id, "ready", "It goes on.")?;
+                self.state(job.id, State::Queued, "")?;
+                self.wake();
+            }
+        }
+        Ok(waits)
+    }
+
+    /// Ends everything in good order. Jobs that are at work go on by themselves the next time.
+    pub fn close(&self) {
+        self.ending.store(true, Ordering::SeqCst);
+        let running: Vec<Arc<Running>> = self.running.lock().unwrap().values().cloned().collect();
+        running.iter().for_each(|r| r.live.control.want(Wish::Quit));
+        for r in running {
+            let thread = r.thread.lock().unwrap().take();
+            if let Some(thread) = thread {
+                let _ = thread.join();
+            }
+        }
+        self.tell(&Happened::End);
+        self.wake();
+    }
+}
+
+/// Milliseconds since 1970, as everybody but Windows counts.
+fn people(ticks: u64) -> i64 {
+    ticks as i64 / 10_000 - 11_644_473_600_000
+}
+
+/// Everything that has to happen again and again. With nothing to do it sleeps until somebody wakes it.
+fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
+    let (mut waits, mut woken, mut looked) = (true, true, Instant::now() - LOOK);
+    loop {
+        let Some(me) = engine.upgrade() else { return };
+        if me.ending.load(Ordering::SeqCst) {
+            return;
+        }
+        if waits && looked.elapsed() >= LOOK {
+            waits = me.look_again().unwrap_or(true);
+            looked = Instant::now();
+        }
+        if woken && let Err(e) = me.start() {
+            eprintln!("{e}");
+        }
+        let running: Vec<(i64, Arc<Running>)> =
+            me.running.lock().unwrap().iter().map(|(id, r)| (*id, r.clone())).collect();
+        for (id, r) in &running {
+            r.speed.lock().unwrap().look(r.live.written.load(Ordering::Relaxed));
+            // The search for files is over, and its first file is on its way.
+            let looking = r.live.now.lock().unwrap().as_ref().is_none_or(|n| n.phase == crate::run::Phase::Looking);
+            if !looking && me.store.job(*id).is_ok_and(|j| j.state == State::Scanning) {
+                let _ = me.store.set_state(*id, State::Running, "");
+            }
+            me.tell_job(*id);
+        }
+        drop(me);
+        woken = if !running.is_empty() {
+            kicked.recv_timeout(BEAT).is_ok()
+        } else if waits {
+            kicked.recv_timeout(LOOK).is_ok()
+        } else {
+            kicked.recv().is_ok()
+        };
+        // Somebody did something: a job may wait now that did not a moment ago.
+        waits |= woken;
+        while kicked.try_recv().is_ok() {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disk_with_a_moving_head_does_one_job_at_a_time() {
+        let hard = |d: &str| vec![(d.to_string(), true)];
+        let quick = |d: &str| vec![(d.to_string(), false)];
+        assert!(fits(&hard("a"), &[]));
+        assert!(!fits(&hard("a"), &[&hard("a")]));
+        assert!(fits(&hard("b"), &[&hard("a")]));
+        assert!(fits(&quick("c"), &[&quick("c")]));
+        assert!(!fits(&quick("c"), &[&quick("c"), &quick("c")]), "three would be too many");
+        // From one SSD to two hard disks: both at the same time.
+        let to = |d: &str| [quick("ssd"), hard(d)].concat();
+        assert!(fits(&to("x"), &[&to("y")]) && !fits(&to("x"), &[&to("x")]));
+    }
+
+    #[test]
+    fn times_for_people() {
+        assert_eq!(people(116_444_736_000_000_000), 0);
+    }
+}

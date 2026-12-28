@@ -1,0 +1,89 @@
+//! Windows.
+#![allow(unsafe_code)]
+
+mod clipboard;
+mod file;
+mod session;
+mod volume;
+
+pub use clipboard::clipboard_files;
+pub use file::*;
+pub use session::*;
+pub use volume::{find_volume, free_space, volume_of};
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Component, Path, PathBuf, Prefix};
+
+/// The form of a path that Windows takes as it is: longer than 260 letters, and with names it would otherwise change.
+pub fn long(path: &Path) -> PathBuf {
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return path.into() };
+    let with = |before: &str, rest: &OsStr| {
+        // In this form only one of the two slashes means anything.
+        let rest: Vec<u16> =
+            rest.encode_wide().map(|c| if c == u16::from(b'/') { u16::from(b'\\') } else { c }).collect();
+        let mut out = OsString::from(before);
+        out.push(OsString::from_wide(&rest));
+        PathBuf::from(out)
+    };
+    match prefix.kind() {
+        Prefix::Disk(_) => with(r"\\?\", path.as_os_str()),
+        Prefix::UNC(..) => {
+            let text: Vec<u16> = path.as_os_str().encode_wide().skip(2).collect();
+            with(r"\\?\UNC\", &OsString::from_wide(&text))
+        }
+        _ => path.into(),
+    }
+}
+
+/// The form people know.
+pub fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}").into();
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        _ => path.into(),
+    }
+}
+
+fn wide(path: &Path) -> Vec<u16> {
+    long(path).as_os_str().encode_wide().chain([0]).collect()
+}
+
+fn letters(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// The text up to its closing zero.
+fn read(wide: &[u16]) -> String {
+    let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+    String::from_utf16_lossy(&wide[..end])
+}
+
+/// Turns the answer of a Windows function into a result.
+fn worked(answer: i32) -> io::Result<()> {
+    if answer == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_paths_and_back() {
+        for (short, full) in [
+            (r"C:\a\b.gguf", r"\\?\C:\a\b.gguf"),
+            (r"\\nas\share\x", r"\\?\UNC\nas\share\x"),
+            (r"\\?\C:\a", r"\\?\C:\a"),
+            ("C:/a/b", r"\\?\C:\a\b"),
+        ] {
+            assert_eq!(long(Path::new(short)), Path::new(full));
+        }
+        assert_eq!(plain(Path::new(r"\\?\C:\a\b")), Path::new(r"C:\a\b"));
+        assert_eq!(plain(Path::new(r"\\?\UNC\nas\share\x")), Path::new(r"\\nas\share\x"));
+        assert_eq!(plain(Path::new(r"\\?\Volume{12}\x")), Path::new(r"\\?\Volume{12}\x"));
+    }
+}

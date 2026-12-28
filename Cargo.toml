@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/platform", "crates/engine", "crates/link", "crates/cli"]
+# The window needs the system's web view and is built when the app is put together: cargo build -p desktop
+default-members = ["crates/platform", "crates/engine", "crates/link", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+platform = { path = "crates/platform" }
+engine = { path = "crates/engine" }
+link = { path = "crates/link" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+blake3 = "1"
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "io-util", "net"] }
+tempfile = "3"
+windows-sys = "0.61"
+winreg = "0.56"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Checksums are far too slow without this, and tests copy real bytes.
+[profile.dev.package.blake3]
+opt-level = 3
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

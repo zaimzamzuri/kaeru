@@ -1,0 +1,14 @@
+//! The engine behind Kaeru. It knows nothing about windows or command lines: whoever uses it calls `Engine::call`.
+
+mod breaks;
+pub mod copy;
+pub mod engine;
+pub mod model;
+pub mod run;
+pub mod scan;
+pub mod speed;
+pub mod store;
+
+pub use engine::{Engine, Happened};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
