@@ -22,3 +22,4 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 2. Nothing that belongs to the user is removed before its replacement is safe.
 3. Nothing changes in Windows without being asked for, and everything can be taken back.
 4. Nothing leaves the computer without being asked for.
+5. Whatever takes long says how long. Backups and folders in step show before they begin how many GB there are and how many days that takes at the speed that was measured, and they correct it while they run. As long as nothing was measured, they say that instead of guessing.

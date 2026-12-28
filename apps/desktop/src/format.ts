@@ -12,7 +12,9 @@ export function time(ms: number): string {
   const s = Math.round(ms / 1000);
   const two = (n: number) => String(Math.floor(n)).padStart(2, "0");
   if (s < 60) return `${s} s`;
-  return s < 3600 ? `${Math.floor(s / 60)} min ${two(s % 60)} s` : `${Math.floor(s / 3600)} h ${two((s % 3600) / 60)} min`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${two(s % 60)} s`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h ${two((s % 3600) / 60)} min`;
+  return `${Math.floor(s / 86_400)} ${s < 172_800 ? "day" : "days"} ${Math.floor((s % 86_400) / 3600)} h`;
 }
 
 export const when = (ms: number) =>

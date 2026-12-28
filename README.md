@@ -1,7 +1,7 @@
 <p align="center"><img src="art/frog.svg" width="120" alt=""></p>
 <h1 align="center">Kaeru</h1>
 
-Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, a pulled plug or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
+Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
 What works today is the first part: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 

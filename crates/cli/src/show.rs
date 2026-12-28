@@ -30,7 +30,9 @@ pub fn time(ms: i64) -> String {
     match s {
         0..60 => format!("{s} s"),
         60..3600 => format!("{} min {:02} s", s / 60, s % 60),
-        _ => format!("{} h {:02} min", s / 3600, s % 3600 / 60),
+        3600..86_400 => format!("{} h {:02} min", s / 3600, s % 3600 / 60),
+        86_400..172_800 => format!("1 day {} h", s % 86_400 / 3600),
+        _ => format!("{} days {} h", s / 86_400, s % 86_400 / 3600),
     }
 }
 
@@ -154,6 +156,7 @@ mod tests {
                 && line.trim_end().ends_with("gguf"),
             "{line}"
         );
-        assert_eq!((time(400), time(3_725_000)), ("0 s".into(), "1 h 02 min".into()));
+        let times = [400, 3_725_000, 86_399_000, 86_400_000, 273_600_000].map(time);
+        assert_eq!(times, ["0 s", "1 h 02 min", "23 h 59 min", "1 day 0 h", "3 days 4 h"]);
     }
 }
