@@ -376,6 +376,7 @@ impl Puller {
                 Err(e) if is_not_there(&e) => {}
                 Err(e) => return Err(e.into()),
             }
+            self.folders_to(&item.path)?;
             std::fs::create_dir_all(long(&path))?;
             self.index().put(self.share(), &[Row { disk: item.modified, item, own: false }])?;
         }
@@ -408,6 +409,19 @@ impl Puller {
         Ok(())
     }
 
+    /// The folders on the way to something. A file that has the name of one of them has to be looked at first.
+    fn folders_to(&self, name: &str) -> Result<(), Why> {
+        let root = &self.ground.root;
+        let Some((folder, _)) = name.rsplit_once('\\') else { return Ok(()) };
+        let Err(e) = std::fs::create_dir_all(long(&root.join(folder))) else { return Ok(()) };
+        for (at, _) in name.match_indices('\\') {
+            if std::fs::symlink_metadata(long(&root.join(&name[..at]))).is_ok_and(|m| !m.is_dir()) {
+                return Err(Why::Look(name[..at].into()));
+            }
+        }
+        Err(e.into())
+    }
+
     fn there(&self) -> Result<(), Why> {
         if self.ground.is_there() { Ok(()) } else { Err(Why::Stopped) }
     }
@@ -416,10 +430,15 @@ impl Puller {
     fn old_place(&self, name: &str) -> io::Result<PathBuf> {
         let at = platform::local(engine::store::now());
         let date = format!("{:04}-{:02}-{:02} {:02}-{:02}", at.year, at.month, at.day, at.hour, at.minute);
-        let folder = self.ground.root.join(OURS).join("old").join(date);
-        let place = folder.join(name);
-        if let Some(parent) = place.parent() {
-            std::fs::create_dir_all(long(parent))?;
+        let old = self.ground.root.join(OURS).join("old");
+        let mut place = old.join(&date).join(name);
+        for n in 2.. {
+            match std::fs::create_dir_all(long(place.parent().unwrap_or(&old))) {
+                Ok(()) => break,
+                // In the same minute a file went there that has the name of a folder of this one.
+                Err(e) if n > 20 => return Err(e),
+                Err(_) => place = old.join(format!("{date} ({n})")).join(name),
+            }
         }
         let file = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mut free = place;
@@ -538,9 +557,7 @@ impl Puller {
                 continue;
             }
             self.there()?;
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(long(parent))?;
-            }
+            self.folders_to(&item.path)?;
             platform::publish(&source, &target, false)?;
             breaks::here("moved");
             let _ = platform::set_folder_times(&target, &stamp_of(item));
@@ -568,9 +585,7 @@ impl Puller {
             }
             self.there()?;
             let path = names::below(&g.root, &now.path)?;
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(long(parent))?;
-            }
+            self.folders_to(&now.path)?;
             second = self.put_there(&now, part, &path, row, keep)?;
             breaks::here("placed");
             let disk = platform::look(&path)?.modified;
@@ -887,6 +902,7 @@ pub fn tidy_up(ground: &Ground) -> Result<(), End> {
     if ground.share.days > 0 {
         for entry in list("old") {
             let name = entry.file_name().to_string_lossy().into_owned();
+            let name = name.split(" (").next().unwrap_or_default();
             let numbers: Vec<u32> = name.split(['-', ' ']).filter_map(|n| n.parse().ok()).collect();
             // Only folders that carry a date of Kaeru's own.
             let [year, month @ 1..=12, day @ 1..=31, hour, minute] = numbers[..] else { continue };
@@ -923,4 +939,66 @@ fn clear(folder: &Path) {
         }
     }
     let _ = std::fs::remove_dir(long(folder));
+}
+
+#[test]
+fn old_versions_go_after_a_while() {
+    use crate::index::Share;
+    use crate::words::Way;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    crate::scan::set_mark(&root, "id").unwrap();
+    let old = root.join(OURS).join("old");
+    let day = |back: i64| {
+        let at = platform::local(engine::store::now() - back * 86_400_000);
+        format!("{:04}-{:02}-{:02} {:02}-{:02}", at.year, at.month, at.day, at.hour, at.minute)
+    };
+    let names = [day(1), day(29), day(32), format!("{} (2)", day(40)), "my own".into(), "2020-13-45 10-10".into()];
+    for name in &names {
+        std::fs::create_dir_all(old.join(name).join("deep")).unwrap();
+        std::fs::write(old.join(name).join("deep/a.txt"), "a").unwrap();
+    }
+    let mut only = std::fs::metadata(old.join(&names[2]).join("deep/a.txt")).unwrap().permissions();
+    only.set_readonly(true);
+    std::fs::set_permissions(old.join(&names[2]).join("deep/a.txt"), only).unwrap();
+    let ground = |days| Ground {
+        share: Share {
+            n: 1,
+            id: "id".into(),
+            label: String::new(),
+            place: engine::model::Place::of(&root).unwrap(),
+            way: Way::Both,
+            leave_out: Vec::new(),
+            days,
+            paused: false,
+            started: true,
+            looked: true,
+            maker: true,
+            epoch: 1,
+            created: 0,
+            same: None,
+        },
+        root: root.clone(),
+        real: root.clone(),
+        me: 1,
+        computer: "A".into(),
+        leave: engine::leave::Leave::default(),
+        index: Arc::new(Index::open(&dir.path().join(format!("{days}.db"))).unwrap()),
+        hand: Mutex::default(),
+        stop: false.into(),
+        show: crate::scan::Show::default(),
+        news: Box::new(|| {}),
+    };
+    let left = || {
+        let mut all: Vec<_> =
+            std::fs::read_dir(&old).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        all.sort();
+        all.len()
+    };
+    tidy_up(&ground(0)).unwrap();
+    assert_eq!(left(), 6);
+    tidy_up(&ground(30)).unwrap();
+    assert_eq!(left(), 4);
+    assert!(old.join(&names[1]).join("deep/a.txt").exists() && old.join("my own/deep/a.txt").exists());
 }

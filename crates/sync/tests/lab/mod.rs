@@ -177,7 +177,7 @@ fn sum(data: &[u8]) -> String {
 
 /// All of them have the same, and nobody has anything left to do.
 pub fn all_same(pcs: &[&Pc]) -> BTreeMap<String, String> {
-    let began = Instant::now();
+    let (began, mut told) = (Instant::now(), false);
     loop {
         let trees: Vec<_> = pcs.iter().map(|p| p.tree()).collect();
         let quiet = pcs.iter().all(|p| p.share()["state"] == "same");
@@ -191,6 +191,16 @@ pub fn all_same(pcs: &[&Pc]) -> BTreeMap<String, String> {
                 eprintln!("{}: {tree:#?}\n{share:#}\n{why:#}", pc.name);
             }
             panic!("they are not the same");
+        }
+        // Something that takes this long deserves a look, even if it ends well.
+        if !told && began.elapsed() > Duration::from_secs(12) {
+            told = true;
+            for pc in pcs {
+                let s = pc.share();
+                let line = pc.view()["devices"].as_array().unwrap().iter().map(|d| d["connected"].to_string()).collect::<Vec<_>>();
+                let why = pc.call("share_problems", json!({ "id": s["id"] }));
+                eprintln!("slow: {} {} {} get {} send {} small {} {line:?} {why}", pc.name, s["state"], s["why"], s["get"], s["send"], s["small"]);
+            }
         }
         std::thread::sleep(Duration::from_millis(80));
     }

@@ -271,11 +271,20 @@ impl Index {
         })?;
         self.device_of(key)?.ok_or_else(|| say("a computer was not kept"))
     }
+    /// What the user can change about it.
     pub fn set_device(&self, d: &Device) -> Result<()> {
         self.with(|db| {
+            db.execute("UPDATE device SET name=?2, fixed=?3, paused=?4 WHERE n=?1", params![d.n, d.name, d.fixed, d.paused])
+        })
+        .map(drop)
+    }
+    /// It was there right now. Its own name only counts as long as it has none here.
+    pub fn met_device(&self, n: i64, name: &str, at: &str, now: i64) -> Result<()> {
+        self.with(|db| {
             db.execute(
-                "UPDATE device SET name=?2, fixed=?3, at=?4, seen=?5, paused=?6 WHERE n=?1",
-                params![d.n, d.name, d.fixed, d.at, d.seen, d.paused],
+                "UPDATE device SET name=CASE name WHEN '' THEN ?2 ELSE name END, at=CASE ?3 WHEN '' THEN at ELSE ?3 END, seen=?4
+                 WHERE n=?1",
+                params![n, name, at, now],
             )
         })
         .map(drop)

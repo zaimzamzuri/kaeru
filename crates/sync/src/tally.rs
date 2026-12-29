@@ -101,8 +101,14 @@ pub struct Tally {
     pub wanted: Vec<String>,
 }
 
-/// `others`: with whom the folder is shared, and what they do with it.
-pub fn tally(index: &Index, share: i64, way: Way, others: &BTreeMap<i64, Way>, stop: &AtomicBool) -> Result<Tally> {
+/// `others`: with whom the folder is shared, what they do with it, and whether they are connected.
+pub fn tally(
+    index: &Index,
+    share: i64,
+    way: Way,
+    others: &BTreeMap<i64, (Way, bool)>,
+    stop: &AtomicBool,
+) -> Result<Tally> {
     let mut out = Tally::default();
     let mut had: BTreeSet<String> = BTreeSet::new();
     index.each(share, |key, here, away| {
@@ -112,7 +118,7 @@ pub fn tally(index: &Index, share: i64, way: Way, others: &BTreeMap<i64, Way>, s
         {
             out.here.add(&row.item);
         }
-        let from = away.iter().filter(|(d, _)| others.contains_key(d)).map(|(_, i)| i);
+        let from = away.iter().filter(|(d, _)| others.get(d).is_some_and(|o| o.1)).map(|(_, i)| i);
         if let Some(step) = decide(way, here, from) {
             out.wanted.push(key.to_string());
             match step {
@@ -134,12 +140,12 @@ pub fn tally(index: &Index, share: i64, way: Way, others: &BTreeMap<i64, Way>, s
             && way.gives()
             && !row.own
         {
-            for (device, theirs) in others {
+            for (device, (theirs, is_here)) in others {
                 let there = away.iter().find(|(d, _)| d == device);
                 let there = there.map(|(_, i)| Row { item: i.clone(), disk: 0, own: false });
                 if let Some(Step::Get { item, keep }) = decide(*theirs, there.as_ref(), std::iter::once(&row.item)) {
                     let send = out.send.entry(*device).or_default();
-                    out.conflicts += u64::from(keep);
+                    out.conflicts += u64::from(keep && *is_here);
                     if !item.gone && !item.folder {
                         send.add(&item);
                     }

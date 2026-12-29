@@ -644,7 +644,7 @@ impl Inner {
                 let line = places.iter().find_map(|at| Some((greet::call(at, &me.me, &device.key).ok()?, *at)));
                 let good = line.is_some();
                 if let Some(call) = locked(&me.calls).get_mut(&device.n) {
-                    let tries = if good { 0 } else { (call.2 + 1).min(6) };
+                    let tries = if good { 0 } else { (call.2 + 1).min(4) };
                     *call = (false, Instant::now() + Duration::from_secs(1 << tries), tries);
                 }
                 if let Some(((sender, receiver), at)) = line {
@@ -696,10 +696,8 @@ impl Inner {
             }
             conns.insert(device.n, conn.clone());
         }
-        let name = if device.name.is_empty() { tidy(&name) } else { device.name.clone() };
         let port = if called { at.port() } else { port };
-        let known = Device { name, at: SocketAddr::new(at.ip(), port).to_string(), seen: Some(now()), ..device };
-        let _ = self.index.set_device(&known);
+        let _ = self.index.met_device(device.n, &tidy(&name), &SocketAddr::new(at.ip(), port).to_string(), now());
         self.changed();
 
         let (ask, asked) = channel::<(u64, Want)>();
@@ -753,9 +751,7 @@ impl Inner {
                 conns.remove(&device.n);
             }
         }
-        if let Ok(device) = self.index.device(device.n) {
-            let _ = self.index.set_device(&Device { seen: Some(now()), ..device });
-        }
+        let _ = self.index.met_device(device.n, "", "", now());
         self.recount();
         self.changed();
     }
@@ -1244,15 +1240,17 @@ impl Inner {
                 let began = Instant::now();
                 let partners = locked(&work.partners).clone();
                 let ways = locked(&self.ways).clone();
-                let others: BTreeMap<i64, Way> =
-                    partners.iter().map(|d| (*d, ways.get(&(work.share.n, *d)).copied().unwrap_or_default())).collect();
+                let way = |d: &i64| ways.get(&(work.share.n, *d)).copied().unwrap_or_default();
+                let others: BTreeMap<i64, (Way, bool)> =
+                    partners.iter().map(|d| (*d, (way(d), self.conn(*d).is_some()))).collect();
                 let Ok(tally) = tally(&self.index, work.share.n, work.share.way, &others, &work.stop) else { continue };
                 if work.started.load(Ordering::Relaxed)
                     && let Some(puller) = work.puller()
                 {
                     puller.remind(&tally.wanted);
                 }
-                let settled = tally.wanted.is_empty() && tally.send.values().all(|a| a.files == 0);
+                let settled = tally.wanted.is_empty()
+                    && tally.send.iter().all(|(d, a)| a.files == 0 || !others.get(d).is_some_and(|o| o.1));
                 *locked(&work.tally) = Some(tally);
                 *locked(&work.counted) = (Instant::now(), began.elapsed());
                 if settled && self.is_compared(&work) && work.started.load(Ordering::Relaxed) {
@@ -1828,8 +1826,10 @@ impl Inner {
         let flying: u64 = puller.as_ref().map_or(0, |p| locked(&p.flying).values().sum());
         let mut get = tally.get.clone();
         get.bytes = get.bytes.saturating_sub(flying);
+        // What somebody needs who is not here now comes later, and is told next to their name.
         let send = partners
             .iter()
+            .filter(|p| p.connected)
             .fold(Amount::default(), |a, p| Amount { files: a.files + p.needs.files, bytes: a.bytes + p.needs.bytes });
         let (down, up) = work.as_ref().map_or((0, 0), |w| {
             let speed = locked(&w.speed);
