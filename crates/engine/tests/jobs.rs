@@ -151,7 +151,7 @@ fn pause_goes_on_where_it_was_and_cancel_leaves_nothing_half_done() {
     let place = Place::new();
     place.put("from/x.bin", &bytes(1, 5 * SEGMENT as usize));
     let engine = place.engine();
-    let job = place.job(Work::Copy, "x.bin", json!({ "limit": 100 }));
+    let job = place.job(Work::Copy, "x.bin", json!({ "limit": 40 }));
     let id = start(&engine, &job);
     wait(&engine, id, |j| j["now"]["at"].as_u64().unwrap_or(0) > SEGMENT + 9);
     engine.call("pause", &json!({ "id": id })).unwrap();
@@ -185,7 +185,7 @@ fn when_the_program_ends_the_job_waits_for_the_next_time() {
     let place = Place::new();
     place.put("from/x.bin", &bytes(1, 4 * SEGMENT as usize));
     let engine = place.engine();
-    let id = start(&engine, &place.job(Work::Copy, "x.bin", json!({ "limit": 100 })));
+    let id = start(&engine, &place.job(Work::Copy, "x.bin", json!({ "limit": 40 })));
     wait(&engine, id, |j| j["now"]["at"].as_u64().unwrap_or(0) > SEGMENT + 9);
     engine.close();
     drop(engine);

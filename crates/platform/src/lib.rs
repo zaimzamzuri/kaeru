@@ -71,6 +71,26 @@ impl Stamp {
     }
 }
 
+/// A moment as a clock and a calendar show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Local {
+    pub year: u32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
+impl Local {
+    /// Days since the 1st of March of the year 0, for counting days and weeks.
+    pub fn days(&self) -> u32 {
+        // A year that begins in March has its odd day at the end.
+        let (year, month) = if self.month > 2 { (self.year, self.month - 3) } else { (self.year - 1, self.month + 9) };
+        year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + self.day - 1
+    }
+}
+
 /// How a file is opened for copying.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {

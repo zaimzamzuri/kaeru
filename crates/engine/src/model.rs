@@ -17,7 +17,14 @@ macro_rules! named {
     };
 }
 
-named!(Work { Copy = "copy", Move = "move" });
+named!(Work {
+    Copy = "copy",
+    Move = "move",
+    /// Into a new date of a backup.
+    Backup = "backup",
+    /// Out of a backup.
+    Restore = "restore",
+});
 
 named!(State {
     Queued = "queued",
@@ -105,6 +112,8 @@ named!(Note {
     Stays = "stays",
     Extra = "extra",
     There = "there",
+    /// What a backup holds is not what was put into it.
+    Spoiled = "spoiled",
     Other = "other",
 });
 
@@ -135,6 +144,9 @@ impl Note {
                 "The copy is fine. The original has extra data that could not be copied along, so it was not removed."
             }
             Note::There => "A file with this name was there.",
+            Note::Spoiled => {
+                "This file is damaged in the backup. Look into another date for it, and do not trust that drive."
+            }
             Note::Other => "Something went wrong.",
         }
     }
@@ -204,6 +216,24 @@ pub struct Root {
     pub name: String,
 }
 
+/// What a backup or a restore has to know next to its files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plan {
+    /// Of the backup: what tells it from all others.
+    pub token: String,
+    pub name: String,
+    /// When it began to look at the files. The new date is named after it.
+    pub at: i64,
+    /// The date it is compared with, or the one that is restored.
+    pub date: String,
+    pub leave_out: Vec<String>,
+    /// Restore only these. Each of them is one of the roots.
+    pub paths: Vec<String>,
+    /// The date that came of it. Empty: nothing had changed.
+    pub made: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Job {
     pub id: i64,
@@ -223,6 +253,62 @@ pub struct Job {
     /// Bytes that did not have to be copied again after an interruption.
     pub kept: u64,
     pub history: Vec<u32>,
+    pub backup: Option<i64>,
+    pub plan: Plan,
+}
+
+/// What somebody wants of a backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wishes {
+    /// Minutes from one to the next. Zero: only by hand.
+    pub every: u32,
+    pub keep: crate::keep::Keep,
+    pub leave_out: Vec<String>,
+    /// Megabytes in a second. Zero: as fast as it goes.
+    pub limit: u32,
+    /// Also files that first have to be downloaded from the cloud.
+    pub online: bool,
+}
+
+impl Default for Wishes {
+    fn default() -> Self {
+        Wishes { every: 60, keep: Default::default(), leave_out: crate::leave::usual(), limit: 0, online: false }
+    }
+}
+
+/// Folders that are backed up again and again, and where to.
+#[derive(Debug, Clone)]
+pub struct Backup {
+    pub id: i64,
+    pub token: String,
+    pub name: String,
+    /// Empty: it was opened from its drive, to take something out of it.
+    pub roots: Vec<Root>,
+    /// The folder that holds its dates.
+    pub folder: Place,
+    pub wishes: Wishes,
+    pub created: i64,
+    pub tried: Option<i64>,
+    pub done: Option<i64>,
+    pub problem: String,
+    /// The newest first, as they were on the drive the last time it was there.
+    pub dates: Vec<Date>,
+}
+
+/// One date of a backup, as others see it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Date {
+    pub date: String,
+    pub at: i64,
+    pub files: u64,
+    pub bytes: u64,
+    pub new_files: u64,
+    pub new_bytes: u64,
+    pub gone: u64,
+    pub missed: u64,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -241,9 +327,13 @@ pub struct Item {
     pub decision: Option<Decision>,
     pub note: Option<Note>,
     pub detail: Option<String>,
+    /// The BLAKE3 of the whole file, as far as it is known.
+    pub sum: Option<crate::copy::Sum>,
+    /// Where its content is, if not at its own place: a path in the backup.
+    pub origin: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Count {
     pub files: u64,
     pub bytes: u64,

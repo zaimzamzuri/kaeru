@@ -1,14 +1,17 @@
 //! Does one job, from looking for its files to the last of them. It can end at any moment and begin again: what is in the
 //! notes and what is on the disk together say what is left.
 
+mod backup;
+
 use crate::breaks;
 use crate::copy::{self, BLOCK, Buffers, Control, Flow, SEGMENT, Side, Sum, Task, Trouble, Wish};
+use crate::leave::Leave;
 use crate::model::*;
-use crate::scan::{Scan, decide};
+use crate::scan::{Against, Scan, decide};
 use crate::store::Store;
 use platform::{Kind, STEP, Stamp, Way, long, look};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,6 +51,8 @@ pub enum Phase {
     Looking,
     Copying,
     Checking,
+    /// A backup is put together: what did not change gets its name in the new date.
+    Arranging,
 }
 
 /// The file that is being worked on.
@@ -160,6 +165,7 @@ struct Ready {
     source_key: String,
     file: Option<File>,
     part_key: String,
+    sum: Option<Sum>,
 }
 
 struct Slot {
@@ -206,6 +212,10 @@ pub struct Runner<'a> {
     memory: usize,
     direct: bool,
     buffers: Buffers,
+    /// Only of a backup and a restore.
+    shelf: Option<backup::Shelving>,
+    /// Folders that are there for certain.
+    made: HashSet<PathBuf>,
 }
 
 /// How a large file ended.
@@ -222,7 +232,9 @@ impl<'a> Runner<'a> {
         let target = job.target.now().ok_or_else(|| gone(&job.target))?;
         let roots =
             job.roots.iter().map(|r| r.from.now().ok_or_else(|| gone(&r.from))).collect::<Result<Vec<_>, End>>()?;
-        Ok(Runner { store, live, job, target, roots, memory, direct: true, buffers: Buffers::default() })
+        let shelf = backup::Shelving::of(&job, &target, &roots);
+        let (buffers, made) = (Buffers::default(), HashSet::new());
+        Ok(Runner { store, live, job, target, roots, memory, direct: true, buffers, shelf, made })
     }
 
     pub fn run(mut self) -> End {
@@ -232,12 +244,26 @@ impl<'a> Runner<'a> {
     }
 
     fn work(&mut self) -> Result<End, End> {
+        if self.shelf.is_some() && !self.begin_with_backup()? {
+            return Ok(End::Done);
+        }
         if !self.job.scanned {
             let now = |name: &str| self.live.show(name, 0, Phase::Looking);
-            let scan = Scan::new(self.store, &self.job, &self.target, &self.live.control, &self.live.tally, &now);
-            if !scan.run(&self.roots)? {
+            let mut scan = Scan::new(self.store, &self.job, &self.target, &self.live.control, &self.live.tally, &now);
+            let base = self.shelf.as_ref().and_then(|s| s.base.as_deref());
+            let whole = match (self.job.work, base) {
+                (Work::Restore, Some(base)) => scan.take_out(base)?,
+                (Work::Restore, None) => return Err(End::Broken("This date is not there any more.".into())),
+                (Work::Backup, base) => {
+                    scan.against = Some(Against::new(base, Leave::new(&self.job.plan.leave_out)));
+                    scan.run(&self.roots)?
+                }
+                _ => scan.run(&self.roots)?,
+            };
+            if !whole {
                 return Ok(End::Stopped);
             }
+            self.job.scanned = true;
             breaks::here("scanned");
         }
         std::fs::create_dir_all(long(&self.target)).map_err(|e| match self.judge(Side::Target, None, &e) {
@@ -246,20 +272,35 @@ impl<'a> Runner<'a> {
             Fate::Note(note, _) => End::Broken(format!("The target folder cannot be made. {}", note.explain())),
         })?;
         self.look_after_named()?;
-        self.has_room()?;
-        for round in 0..3 {
-            self.all_waiting()?;
-            // Files that another program had open get a second and a third chance.
-            if self.live.tally.lock().unwrap().busy.files == 0 || round == 2 {
+        let mut whole = false;
+        for _ in 0..4 {
+            self.has_room()?;
+            for round in 0..3 {
+                self.all_waiting()?;
+                // Files that another program had open get a second and a third chance.
+                if self.live.tally.lock().unwrap().busy.files == 0 || round == 2 {
+                    break;
+                }
+                if !self.live.control.sleep(Duration::from_secs(4)) {
+                    return Ok(End::Stopped);
+                }
+                self.store.turn(self.job.id, ItemState::Busy, ItemState::Waiting, None, &[])?;
+                *self.live.tally.lock().unwrap() = self.store.tally(self.job.id)?;
+            }
+            if self.job.work != Work::Backup {
+                self.tidy_folders()?;
+                whole = true;
+            } else {
+                // No: something of the last date was not there any more, and has to be copied after all.
+                whole = self.put_together()?;
+            }
+            if whole {
                 break;
             }
-            if !self.live.control.sleep(Duration::from_secs(4)) {
-                return Ok(End::Stopped);
-            }
-            self.store.turn(self.job.id, ItemState::Busy, ItemState::Waiting, None, &[])?;
-            *self.live.tally.lock().unwrap() = self.store.tally(self.job.id)?;
         }
-        self.tidy_folders()?;
+        if !whole {
+            return Err(End::Broken("Something takes files out of the new backup while it is made.".into()));
+        }
         let tally = self.live.tally.lock().unwrap();
         Ok(if tally.question.files > 0 {
             End::Questions
@@ -285,6 +326,9 @@ impl<'a> Runner<'a> {
                 if self.live.control.stopped() {
                     return Err(End::Stopped);
                 }
+                if self.shelf.is_some() && item.kind == ItemKind::File {
+                    self.make_way(&item)?;
+                }
                 match item.kind {
                     ItemKind::Folder => self.folder(&mut item)?,
                     _ if self.same_drive(&item) => self.rename(&mut item)?,
@@ -300,6 +344,9 @@ impl<'a> Runner<'a> {
 
     fn from(&self, item: &Item) -> PathBuf {
         let root = &self.roots[item.root];
+        if let (Work::Restore, Some(origin)) = (self.job.work, &item.origin) {
+            return root.join(origin);
+        }
         if item.path.is_empty() { root.clone() } else { root.join(&item.path) }
     }
 
@@ -327,7 +374,12 @@ impl<'a> Runner<'a> {
 
     /// Every copy is read again before its original goes.
     fn verifies(&self) -> bool {
-        self.job.options.verify || self.job.work == Work::Move
+        self.job.options.verify || self.job.work != Work::Copy
+    }
+
+    /// What the copy is to look like. A file in a backup may be there with other times: its list knows the right ones.
+    fn like(&self, item: &Item, source: Stamp) -> Stamp {
+        if self.job.work == Work::Restore { Stamp { size: source.size, ..item.stamp } } else { source }
     }
 
     fn flow(&self, item: &Item) -> Flow {
@@ -559,10 +611,15 @@ impl<'a> Runner<'a> {
             let (stamp, key) = (platform::stamp(&file.metadata()?), platform::key(&file)?);
             Ok((file, way, stamp, key))
         });
-        let (source, way, stamp, key) = match opened {
+        let (source, way, seen_as, key) = match opened {
             Ok(opened) => opened,
             Err(e) => return settled(self.went_wrong(item, Side::Source, &e)),
         };
+        let restores = self.job.work == Work::Restore;
+        if restores && seen_as.size != item.stamp.size {
+            return settled(self.meet_fate(item, note(Note::Spoiled)));
+        }
+        let stamp = self.like(item, seen_as);
         flow.from = way;
         let same = item.source_key.as_ref() == Some(&key) && item.stamp.same_content(&stamp, false);
         if item.durable > 0 && !same {
@@ -641,7 +698,7 @@ impl<'a> Runner<'a> {
         breaks::here("copied");
         let after = source.metadata().map(|m| platform::stamp(&m));
         let unchanged =
-            after.is_ok_and(|a| a.same_content(&stamp, false)) && platform::key_of(&from).is_ok_and(|k| k == key);
+            after.is_ok_and(|a| a.same_content(&seen_as, false)) && platform::key_of(&from).is_ok_and(|k| k == key);
         if !unchanged {
             return Ok(Large::Again(Note::Changing));
         }
@@ -652,11 +709,15 @@ impl<'a> Runner<'a> {
             let way = flow.to;
             let checked =
                 platform::open_source(&part, way, false).map_err(|e| Trouble::Io(Side::Target, e)).and_then(|f| {
-                    copy::check(&f, way, (0, stamp.size), &read, &mut self.buffers, &live.control, &|at| live.at(at))
+                    copy::check_whole(&f, way, stamp.size, &read, &mut self.buffers, &live.control, &|at| live.at(at))
                 });
             match checked {
-                Ok(true) => {}
-                Ok(false) => return Ok(Large::Again(Note::Damaged)),
+                // The copy is what was read, but what was read is not what was put into the backup.
+                Ok(Some(sum)) if restores && item.sum.is_some_and(|s| s != sum) => {
+                    return settled(self.meet_fate(item, note(Note::Spoiled)));
+                }
+                Ok(Some(sum)) => item.sum = Some(sum),
+                Ok(None) => return Ok(Large::Again(Note::Damaged)),
                 Err(Trouble::Stopped) => return Err(End::Stopped),
                 Err(Trouble::Io(side, e)) => return settled(self.went_wrong(item, side, &e)),
                 Err(_) => return Ok(Large::Again(Note::Damaged)),
@@ -708,7 +769,9 @@ impl<'a> Runner<'a> {
         }
         platform::set_times(file, like)?;
         file.sync_all()?;
-        platform::set_attributes(part, like)
+        // Nobody should change a file in a backup by accident: other dates may share it.
+        let locked = if self.job.work == Work::Backup { 1 } else { 0 };
+        platform::set_attributes(part, &Stamp { attributes: like.attributes | locked, ..*like })
     }
 
     // The name
@@ -778,7 +841,7 @@ impl<'a> Runner<'a> {
 
     /// The copy is where it belongs. For a move the original goes now, and not a moment earlier.
     fn after_name(&self, item: &mut Item) -> Result<(), End> {
-        if self.job.work == Work::Copy {
+        if self.job.work != Work::Move {
             return self.settle(item, ItemState::Done);
         }
         self.settle(item, ItemState::Removing)?;
@@ -895,7 +958,12 @@ impl<'a> Runner<'a> {
             let after = platform::stamp(&file.metadata().map_err(bad)?);
             if got as u64 == stamp.size && after.same_content(&stamp, false) {
                 let (extra, source_key) = (self.extra(&from).map_err(bad)?, platform::key(&file).map_err(bad)?);
-                return Ok(Ready { data, extra, stamp, source_key, file: None, part_key: String::new() });
+                let sum = self.shelf.is_some().then(|| *blake3::hash(&data).as_bytes());
+                if self.job.work == Work::Restore && item.sum != sum {
+                    return Err(note(Note::Spoiled));
+                }
+                let stamp = self.like(item, stamp);
+                return Ok(Ready { data, extra, stamp, source_key, file: None, part_key: String::new(), sum });
             }
         }
         Err(note(Note::Changing))
@@ -936,6 +1004,7 @@ impl<'a> Runner<'a> {
                     let was = item.stamp.size;
                     (item.stamp, item.source_key, item.part_key) =
                         (ready.stamp, Some(ready.source_key), Some(ready.part_key));
+                    item.sum = ready.sum.or(item.sum);
                     self.live.tally.lock().unwrap().shift((item.state, was), (ItemState::Committing, item.stamp.size));
                     let to = self.to(&item);
                     let last = if item.decision == Some(Decision::Both) { free_name(&to) } else { to };

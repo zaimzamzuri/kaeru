@@ -4,6 +4,7 @@
 use crate::copy::{self, Buffers, Control, Side, Sum, Trouble, Wish as Stop};
 use crate::model::{Count, Note, Place};
 use crate::run::{known, no_direct, open_to_read};
+use crate::shelf::{Entry, Shelf};
 use crate::speed::Speed;
 use crate::twins::{self, Group, Total};
 use platform::{Kind as Drive, Stamp, Volume, Way, long};
@@ -33,6 +34,8 @@ pub enum Question {
         #[serde(default)]
         content: bool,
     },
+    /// Whether everything of one date of a backup is still what was put into it.
+    Backup { folder: PathBuf, date: String },
     /// Files in these places that are there more than once.
     Twins {
         places: Vec<PathBuf>,
@@ -166,7 +169,7 @@ pub fn hex(sum: &Sum) -> String {
     sum.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<Sum> {
+pub(crate) fn unhex(text: &str) -> Option<Sum> {
     if text.len() != 64 || !text.is_ascii() {
         return None;
     }
@@ -386,6 +389,11 @@ impl Check {
                 }
                 (Question::Folders { first, second, content }, places)
             }
+            Question::Backup { folder, date } => {
+                let folder = whole(&folder)?;
+                let places = vec![place(&folder)?];
+                (Question::Backup { folder, date }, places)
+            }
             Question::Twins { places, least } => {
                 if places.is_empty() {
                     return Err("Choose a folder or a drive first.".into());
@@ -555,7 +563,8 @@ impl Check {
         let question = self.inner.lock().unwrap().question.clone();
         let mut buffers = (Buffers::default(), Buffers::default());
         let end = match &question {
-            Question::Files { files, .. } => self.files(files, &mut buffers.0),
+            Question::Files { files, .. } => self.leaves(files).and_then(|l| self.files(l, &mut buffers.0)),
+            Question::Backup { folder, date } => self.stored(folder, date).and_then(|l| self.files(l, &mut buffers.0)),
             Question::Folders { first, second, content } => self.folders(first, second, *content, &mut buffers),
             Question::Twins { places, least } => self.twins(places, *least, &mut buffers.0),
         };
@@ -651,8 +660,25 @@ impl Check {
         Ok(out)
     }
 
-    fn files(&self, files: &[PathBuf], buffers: &mut Buffers) -> Result<(), End> {
-        let leaves = self.leaves(files)?;
+    /// What the list of a date promises.
+    fn stored(&self, folder: &Path, date: &str) -> Result<Vec<(usize, Leaf)>, End> {
+        self.show(date);
+        let shelf = Shelf::at(folder);
+        let (_, entries) = shelf.read(date).map_err(|e| End::Failed(e.to_string()))?;
+        let leaf = |e: Entry| {
+            let path = shelf.place(date, &e);
+            let sum = e.sum?;
+            let there = platform::look(&path);
+            let note =
+                there.as_ref().err().map(|e| (known(Side::Source, e).unwrap_or(Note::Missing), Some(e.to_string())));
+            // A file of another size cannot have the right sum. It is read all the same, and then that is certain.
+            let stamp = Stamp { size: there.map_or(0, |t| t.size), ..e.stamp() };
+            Some((0, Leaf { name: e.path, path, stamp, note, listed: Some(sum), folder: false }))
+        };
+        Ok(entries.into_iter().filter_map(leaf).collect())
+    }
+
+    fn files(&self, leaves: Vec<(usize, Leaf)>, buffers: &mut Buffers) -> Result<(), End> {
         let bytes = leaves.iter().filter(|(_, l)| l.note.is_none()).map(|(_, l)| l.stamp.size).sum();
         self.begins(leaves.len() as u64, bytes);
         for (place, leaf) in leaves {

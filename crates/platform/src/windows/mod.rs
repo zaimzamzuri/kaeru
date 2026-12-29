@@ -3,6 +3,7 @@
 
 mod clipboard;
 mod clips;
+mod clock;
 mod drives;
 mod file;
 mod keys;
@@ -17,6 +18,7 @@ mod volume;
 
 pub use clipboard::clipboard_files;
 pub use clips::{Clip, Heard, Picture, Watch};
+pub use clock::{computer, local};
 pub use drives::{Device, Drive, Kept, drives, let_go};
 pub use file::*;
 pub use keys::{Keys, front, to_front};

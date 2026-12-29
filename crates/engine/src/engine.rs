@@ -1,5 +1,9 @@
 //! All jobs together: which of them runs now, what others can ask for, and what they hear about.
 
+mod backups;
+
+pub use backups::BackupView;
+
 use crate::VERSION;
 use crate::check::{self, Check, Question};
 use crate::clips::{self, Clips};
@@ -49,6 +53,16 @@ pub enum Happened {
     Clips,
     /// The list of hidden folders, or one of them, has changed.
     Hidden,
+    Backup {
+        backup: Box<BackupView>,
+    },
+    BackupGone {
+        id: i64,
+    },
+    /// How much there is to back up, and how long it takes.
+    Estimate {
+        estimate: Box<crate::estimate::View>,
+    },
     Settings {
         settings: Settings,
     },
@@ -116,6 +130,9 @@ pub struct View {
     pub kept: u64,
     /// Kilobytes in a second, over the time at work.
     pub line: Vec<u32>,
+    /// The backup that it belongs to, and the date that it made or takes something out of.
+    pub backup: Option<i64>,
+    pub date: String,
 }
 
 struct Running {
@@ -155,6 +172,7 @@ pub struct Engine {
     who: Mutex<Option<Arc<Looking>>>,
     pub clips: Arc<Clips>,
     pub hidden: Arc<Hidden>,
+    backups: backups::Desk,
     listeners: Mutex<Vec<Sender<Happened>>>,
     kick: Sender<()>,
     ending: AtomicBool,
@@ -218,6 +236,8 @@ impl Engine {
                     store.set_state(job.id, State::Queued, "")?;
                 }
                 State::Stopping => drop(store.set_state(job.id, State::Paused, "")?),
+                // What came of it is in the backup.
+                State::Completed | State::Cancelled if job.work == Work::Backup => store.forget(job.id)?,
                 _ => {}
             }
         }
@@ -258,6 +278,7 @@ impl Engine {
                     }
                 },
             ),
+            backups: Default::default(),
             listeners: Mutex::default(),
             kick,
             ending: AtomicBool::new(false),
@@ -304,6 +325,8 @@ impl Engine {
         self.running.lock().unwrap().is_empty()
             && self.checks.lock().unwrap().values().all(|c| c.check.state().is_over())
             && self.looking().is_none_or(|l| l.search.is_over())
+            && self.estimating().is_none()
+            && !self.tidies()
             && self.store.jobs().is_ok_and(|jobs| {
                 !jobs.iter().any(|j| j.state == State::Queued || j.state.waits() || j.state.is_at_work())
             })
@@ -330,8 +353,18 @@ impl Engine {
         let did = tally.done.bytes + copying.max(checking);
         let average = if active > 0 { (did as f64 / active as f64 * 1000.0) as u64 } else { 0 };
         let pace = if speed > 0 { speed } else { average };
-        let left = (running.is_some() && job.scanned && pace > 0)
-            .then(|| ((tally.all.bytes - settled) as f64 / pace as f64 * 1000.0) as i64);
+        let twice = job.options.verify || matches!(job.work, Work::Backup | Work::Restore);
+        let left = if running.is_none() || !job.scanned {
+            None
+        } else if twice {
+            // Every byte is written and then read again. The time for both is only in the average.
+            let checked = now.as_ref().filter(|n| n.phase == crate::run::Phase::Checking).map_or(0, |n| n.at);
+            let done = 2 * tally.done.bytes + copying + if checking > 0 { checking + checked } else { 0 };
+            let open = (2 * (tally.done.bytes + tally.left.bytes)).saturating_sub(done);
+            (active > 1_000 && done > 0).then(|| (open as f64 / done as f64 * active as f64) as i64)
+        } else {
+            (pace > 0).then(|| ((tally.all.bytes - settled) as f64 / pace as f64 * 1000.0) as i64)
+        };
         Ok(View {
             id: job.id,
             work: job.work,
@@ -355,6 +388,8 @@ impl Engine {
             active,
             kept,
             line,
+            backup: job.backup,
+            date: if job.work == Work::Backup { job.plan.made } else { job.plan.date },
         })
     }
 
@@ -481,7 +516,7 @@ impl Engine {
             "events" => value(self.store.events(id()?)?),
             "settings" => value(self.settings()),
             "set" => self.set(args),
-            other => Err(format!("Kaeru does not know \"{other}\".")),
+            other => self.backup_call(other, args),
         }
     }
 
@@ -755,8 +790,11 @@ impl Engine {
     }
 
     pub fn create(&self, new: NewJob) -> Result<View, String> {
+        if !matches!(new.work, Work::Copy | Work::Move) {
+            return Err("A backup has its own commands.".into());
+        }
         let (roots, target) = self.check(new.work, &new.sources, &new.target)?;
-        let id = self.store.add_job(&new, &roots, &target)?;
+        let id = self.store.add_job(&new, &roots, &target, None)?;
         self.wake();
         self.tell_job(id);
         self.view(id)
@@ -803,10 +841,16 @@ impl Engine {
         }
         let job = self.store.job(id)?;
         self.state(id, State::Cancelled, "")?;
+        let of = job.backup.filter(|_| job.work == Work::Backup);
         // If the drive is not there, neither are the unfinished copies.
         let live = Live::new(Tally::default(), 0, 0);
         if let Ok(runner) = Runner::new(&self.store, &live, job, 0) {
             runner.drop_parts()?;
+        }
+        if let Some(backup) = of {
+            self.backup_ended(backup, &End::Stopped, true)?;
+            self.forget(id)?;
+            self.tell_backup(backup);
         }
         Ok(Value::Null)
     }
@@ -816,6 +860,9 @@ impl Engine {
         let mut job = self.store.job(id)?;
         if !job.state.may_become(State::Queued) {
             return Err("There is nothing to try again.".into());
+        }
+        if let (Work::Backup, Some(backup)) = (job.work, job.backup) {
+            return value(self.backup_now(backup)?);
         }
         if online {
             job.options.online = true;
@@ -836,6 +883,15 @@ impl Engine {
     /// The same wish as a new job.
     fn again(&self, id: i64) -> Answer {
         let job = self.store.job(id)?;
+        if let Some(backup) = job.backup {
+            return if job.work == Work::Backup {
+                value(self.backup_now(backup)?)
+            } else {
+                let target = job.target.now().unwrap_or_else(|| job.target.shown());
+                let (date, paths) = (job.plan.date, job.plan.paths);
+                self.call("backup_restore", &json!({ "id": backup, "date": date, "paths": paths, "target": target }))
+            };
+        }
         let sources = job.roots.iter().map(|r| r.from.now().unwrap_or_else(|| r.from.shown())).collect();
         let target = job.target.now().unwrap_or_else(|| job.target.shown());
         value(self.create(NewJob { work: job.work, sources, target, options: job.options })?)
@@ -970,10 +1026,15 @@ impl Engine {
         let thread = std::thread::Builder::new().name(format!("job {id}")).spawn(move || {
             platform::stay_awake(true);
             let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                match Runner::new(&me.store, &live, job, memory) {
+                let backup = job.backup.filter(|_| job.work == Work::Backup);
+                let end = match Runner::new(&me.store, &live, job, memory) {
                     Ok(runner) => runner.run(),
                     Err(end) => end,
+                };
+                if let Some(backup) = backup.filter(|_| matches!(end, End::Done | End::Problems)) {
+                    me.after_backup(backup, &live);
                 }
+                end
             }));
             platform::stay_awake(false);
             me.ended(id, end.unwrap_or_else(|_| End::Broken("Kaeru made a mistake here.".into())));
@@ -993,6 +1054,11 @@ impl Engine {
             let _ = self.store.worked(id, speed.active(), speed.line());
         }
         let wish = running.live.control.wish();
+        let job = self.store.job(id).ok();
+        let restores = job.as_ref().is_some_and(|j| j.work == Work::Restore);
+        // First what came of a backup, then that its run is over. So nobody sees the one without the other.
+        let backup = job.and_then(|j| j.backup.filter(|_| j.work == Work::Backup));
+        let served = backup.map(|b| self.backup_ended(b, &end, wish == Wish::Cancel));
         let result = match &end {
             _ if wish == Wish::Cancel => {
                 let job = self.store.job(id);
@@ -1008,7 +1074,7 @@ impl Engine {
             End::Problems => self.finish(
                 id,
                 State::Problems,
-                "Some files could not be copied.",
+                if restores { "Some files could not be restored." } else { "Some files could not be copied." },
                 "Finished, but some files could not be copied.",
             ),
             End::Questions => {
@@ -1028,8 +1094,17 @@ impl Engine {
             }
             End::Broken(why) => self.finish(id, State::Failed, why, why),
         };
+        // A run of a backup that did all it should does not stay in the list. What came of it is in the backup.
+        let result = result.and_then(|()| match served {
+            Some(Ok(true)) if self.store.job(id)?.state.is_over() => self.forget(id).map(drop),
+            Some(Err(e)) => Err(e),
+            _ => Ok(()),
+        });
         if let Err(e) = result {
             eprintln!("job {id}: {e}");
+        }
+        if let Some(backup) = backup {
+            self.tell_backup(backup);
         }
         self.wake();
     }
@@ -1058,7 +1133,9 @@ impl Engine {
                     let tally = self.store.tally(job.id)?;
                     let begun = self.begun(job.id)?;
                     let target = job.target.now().unwrap_or_default();
-                    platform::free_space(&target).unwrap_or(0) >= tally.left.bytes.saturating_sub(begun)
+                    // Names and lists need some room as well.
+                    let least = if job.work == Work::Backup { 16 << 20 } else { 0 };
+                    platform::free_space(&target).unwrap_or(0) >= tally.left.bytes.saturating_sub(begun).max(least)
                 });
             if ready {
                 self.store.tell(job.id, "ready", "It goes on.")?;
@@ -1079,6 +1156,14 @@ impl Engine {
         let looking = self.looking();
         if let Some(l) = &looking {
             l.search.stop();
+        }
+        if let Some(e) = self.estimating() {
+            e.stop();
+        }
+        // What was begun with old dates goes on the next time.
+        let began = Instant::now();
+        while (self.tidies() || self.estimating().is_some()) && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
         }
         let threads = checks.iter().filter_map(|c| c.thread.lock().unwrap().take());
         for thread in threads.chain(looking.iter().filter_map(|l| l.thread.lock().unwrap().take())) {
@@ -1112,6 +1197,10 @@ fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
             waits = me.look_again().unwrap_or(true);
             looked = Instant::now();
         }
+        let next = me.start_backups().unwrap_or_else(|e| {
+            eprintln!("{e}");
+            Some(LOOK)
+        });
         if woken && let Err(e) = me.start() {
             eprintln!("{e}");
         }
@@ -1135,6 +1224,13 @@ fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
                 let _ = me.store.set_state(*id, State::Running, "");
             }
             me.tell_job(*id);
+            if note && let Some(backup) = me.store.job(*id).ok().and_then(|j| j.backup) {
+                me.tell_backup(backup);
+            }
+        }
+        let estimate = me.estimating();
+        if let Some(e) = &estimate {
+            me.tell(&Happened::Estimate { estimate: Box::new(e.view()) });
         }
         let checks: Vec<_> = me.checks().into_iter().filter(|c| c.runs()).collect();
         for one in &checks {
@@ -1146,12 +1242,12 @@ fn beat(engine: &Weak<Engine>, kicked: &Receiver<()>) {
             me.tell_who(&l.search);
         }
         drop(me);
-        woken = if !running.is_empty() || !checks.is_empty() || looking.is_some() {
-            kicked.recv_timeout(BEAT).is_ok()
-        } else if waits {
-            kicked.recv_timeout(LOOK).is_ok()
-        } else {
-            kicked.recv().is_ok()
+        let busy = !running.is_empty() || !checks.is_empty() || looking.is_some() || estimate.is_some();
+        woken = match next {
+            _ if busy => kicked.recv_timeout(BEAT).is_ok(),
+            _ if waits => kicked.recv_timeout(next.map_or(LOOK, |n| n.min(LOOK))).is_ok(),
+            Some(next) => kicked.recv_timeout(next).is_ok(),
+            None => kicked.recv().is_ok(),
         };
         // Somebody did something: a job may wait now that did not a moment ago.
         waits |= woken;

@@ -1,8 +1,11 @@
 //! Looks for everything that belongs to a job, and at what is in the target already, so that questions come at the
 //! beginning and not after an hour.
 
+use crate::check::OF_WINDOWS;
 use crate::copy::Control;
+use crate::leave::Leave;
 use crate::model::*;
+use crate::shelf::{Base, Entry};
 use crate::store::Store;
 use platform::{Stamp, long};
 use std::collections::HashMap;
@@ -13,7 +16,7 @@ use std::sync::Mutex;
 /// What happens to a file whose name is taken.
 pub fn decide(work: Work, how: IfExists, source: &Stamp, there: &Stamp, coarse: bool) -> (ItemState, Option<Decision>) {
     // Same size and time say enough to leave a copy out, but not enough to remove an original.
-    if work == Work::Copy && source.same_content(there, coarse) {
+    if work != Work::Move && source.same_content(there, coarse) {
         return (ItemState::Same, None);
     }
     let newer = source.modified > there.modified && !source.same_content(there, coarse);
@@ -42,6 +45,42 @@ fn holds(folder: &Path) -> Option<HashMap<String, Seen>> {
     Some(list.flatten().filter_map(of).collect())
 }
 
+/// What a backup is compared with: its last date, and what it leaves out.
+pub struct Against<'a> {
+    base: Option<&'a Base>,
+    leave: Leave,
+    /// One bit for each line of the last list that is still true.
+    lines: Vec<u8>,
+    same: Count,
+}
+
+impl<'a> Against<'a> {
+    pub fn new(base: Option<&'a Base>, leave: Leave) -> Against<'a> {
+        let lines = vec![0; base.map_or(0, |b| b.entries.len().div_ceil(8))];
+        Against { base, leave, lines, same: Count::default() }
+    }
+}
+
+pub fn is_marked(lines: &[u8], n: usize) -> bool {
+    lines.get(n / 8).is_some_and(|b| b & 1 << (n % 8) != 0)
+}
+
+pub fn mark(lines: &mut [u8], n: usize, on: bool) {
+    if let Some(byte) = lines.get_mut(n / 8) {
+        *byte = if on { *byte | 1 << (n % 8) } else { *byte & !(1 << (n % 8)) };
+    }
+}
+
+/// A path as the lists of a backup name it: from the name of its root on.
+pub fn named(root: &str, path: &str) -> String {
+    if path.is_empty() { root.into() } else { format!("{root}\\{path}") }
+}
+
+/// Read-only, hidden, system. The others say nothing that people see.
+fn looks_alike(a: u32, b: u32) -> bool {
+    (a ^ b) & 0x7 == 0
+}
+
 pub struct Scan<'a> {
     pub store: &'a Store,
     pub job: &'a Job,
@@ -49,6 +88,8 @@ pub struct Scan<'a> {
     pub control: &'a Control,
     pub tally: &'a Mutex<Tally>,
     pub now: &'a dyn Fn(&str),
+    /// Only of a backup.
+    pub against: Option<Against<'a>>,
     found: Vec<Item>,
 }
 
@@ -69,7 +110,7 @@ impl<'a> Scan<'a> {
         tally: &'a Mutex<Tally>,
         now: &'a dyn Fn(&str),
     ) -> Self {
-        Scan { store, job, target, control, tally, now, found: Vec::new() }
+        Scan { store, job, target, control, tally, now, against: None, found: Vec::new() }
     }
 
     fn add(&mut self, item: Item) -> Result<(), String> {
@@ -101,6 +142,8 @@ impl<'a> Scan<'a> {
             decision: None,
             note: None,
             detail: None,
+            sum: None,
+            origin: None,
         }
     }
 
@@ -110,8 +153,23 @@ impl<'a> Scan<'a> {
         self.add(item)
     }
 
-    fn file(&mut self, root: usize, path: String, stamp: Stamp, there: Option<&Seen>) -> Result<(), String> {
-        let mut item = Self::item(root, path, ItemKind::File, stamp);
+    fn file(
+        &mut self,
+        root: usize,
+        path: String,
+        stamp: Stamp,
+        from: &Path,
+        there: Option<&Seen>,
+    ) -> Result<(), String> {
+        if self.against.is_some() {
+            return self.backs_up(root, path, stamp, from, there);
+        }
+        self.goes(Self::item(root, path, ItemKind::File, stamp), there)
+    }
+
+    /// Whether the name of a file is free, and what happens if not.
+    fn goes(&mut self, mut item: Item, there: Option<&Seen>) -> Result<(), String> {
+        let root = item.root;
         match there {
             Some(seen) if seen.folder => return self.failed(item, Note::FolderThere, None),
             Some(seen) => {
@@ -126,6 +184,101 @@ impl<'a> Scan<'a> {
             return self.failed(item, Note::TooBig, None);
         }
         self.add(item)
+    }
+
+    /// A file of a backup: is it in the last date already, does it only have another name, or is it new?
+    fn backs_up(
+        &mut self,
+        root: usize,
+        path: String,
+        stamp: Stamp,
+        from: &Path,
+        there: Option<&Seen>,
+    ) -> Result<(), String> {
+        let full = named(&self.job.roots[root].name, &path);
+        let mut item = Self::item(root, path, ItemKind::File, stamp);
+        let Some(against) = self.against.as_mut() else { return Ok(()) };
+        if let Some(base) = against.base {
+            let old = base.find(&full).filter(|(_, e)| e.sum.is_some() && e.stamp().same_content(&stamp, false));
+            if let Some((line, old)) = old
+                && (old.path == full && old.old.is_none() && old.note.is_none())
+                && (old.created == stamp.created && looks_alike(old.attributes, stamp.attributes))
+            {
+                mark(&mut against.lines, line, true);
+                (against.same.files, against.same.bytes) = (against.same.files + 1, against.same.bytes + stamp.size);
+                self.tally.lock().unwrap().found(ItemState::Same, stamp.size);
+                return Ok(());
+            }
+            let mut old = old.map(|(_, e)| e);
+            if old.is_none() && base.knows_keys() && stamp.size > 0 {
+                // It may only have another name now. Then nothing has to be copied.
+                old = platform::key_of(from).ok().and_then(|key| base.renamed(&key, &stamp));
+            }
+            if let Some(old) = old {
+                (item.state, item.sum) = (ItemState::Same, old.sum);
+                (item.origin, item.source_key) = (Some(old.path.clone()), old.key.clone());
+                return self.add(item);
+            }
+        }
+        if platform::is_online_only(stamp.attributes) && !self.job.options.online {
+            (item.state, item.note) = (ItemState::Skipped, Some(Note::Online));
+            return self.add(item);
+        }
+        if stamp.size > self.job.target.volume.largest_file() {
+            return self.failed(item, Note::TooBig, None);
+        }
+        let coarse = self.job.target.volume.coarse_times();
+        if there.is_some_and(|t| !t.folder && t.stamp.same_content(&stamp, coarse)) {
+            // From a run that did not come to its end. It has its name, so it is whole. Its checksum is made later.
+            item.state = ItemState::Same;
+        } else {
+            item.decision = Some(Decision::Replace);
+        }
+        self.add(item)
+    }
+
+    /// What is taken out of a backup. The list says what there is, so nothing has to be looked for.
+    pub fn take_out(mut self, base: &Base) -> Result<bool, String> {
+        self.store.begin_scan(self.job.id)?;
+        *self.tally.lock().unwrap() = Tally::default();
+        let date = &self.job.plan.date;
+        for (root, path) in self.job.plan.paths.iter().enumerate() {
+            (self.now)(&self.job.roots[root].name);
+            let mut list: Vec<&Entry> = base.below(std::slice::from_ref(path)).collect();
+            // First all folders, each before what is in it.
+            list.sort_by_cached_key(|e| (!e.folder, e.path.to_lowercase()));
+            let mut last: (String, Option<HashMap<String, Seen>>) = (String::from("?"), None);
+            for entry in list {
+                if self.control.stopped() {
+                    return Ok(false);
+                }
+                let rest = entry.path.get(path.len()..).unwrap_or_default().trim_start_matches('\\').to_string();
+                let kind = if entry.folder { ItemKind::Folder } else { ItemKind::File };
+                let mut item = Self::item(root, rest, kind, entry.stamp());
+                if entry.folder {
+                    self.add(item)?;
+                    continue;
+                }
+                let Some(sum) = entry.sum else {
+                    (item.state, item.note, item.stamp.size) = (ItemState::Skipped, entry.note, 0);
+                    self.add(item)?;
+                    continue;
+                };
+                let (from, held) = entry.held.as_ref().map_or((date, &entry.path), |(d, p)| (d, p));
+                (item.sum, item.origin) = (Some(sum), Some(format!("{from}\\{held}")));
+                let to = self.target.join(named(&self.job.roots[root].name, &item.path));
+                let folder = to.parent().unwrap_or(self.target);
+                let shown = folder.to_string_lossy().into_owned();
+                if last.0 != shown {
+                    last = (shown, holds(folder));
+                }
+                let name = to.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                self.goes(item, last.1.as_ref().and_then(|t| t.get(&name)))?;
+            }
+        }
+        self.flush()?;
+        self.store.end_scan(self.job.id)?;
+        Ok(true)
     }
 
     /// `roots` says where each of them is now. False: it was stopped, and begins anew the next time.
@@ -159,7 +312,7 @@ impl<'a> Scan<'a> {
                 let to = there.is_some().then(|| self.target.join(name));
                 folders.push(Folder { root, path: String::new(), from: from.clone(), to });
             } else {
-                self.file(root, String::new(), stamp, seen)?;
+                self.file(root, String::new(), stamp, from, seen)?;
             }
         }
         folders.reverse();
@@ -171,8 +324,27 @@ impl<'a> Scan<'a> {
             self.folder(folder, &mut folders)?;
         }
         self.flush()?;
+        if let Some(against) = &self.against {
+            self.store.set_same(self.job.id, &against.lines, against.same)?;
+        }
         self.store.end_scan(self.job.id)?;
         Ok(true)
+    }
+
+    /// A folder of a backup that is in the last list just like this. Then that line is enough.
+    fn is_known(&mut self, item: &Item) -> bool {
+        let full = named(&self.job.roots[item.root].name, &item.path);
+        let Some(against) = self.against.as_mut() else { return false };
+        let Some((line, old)) = against.base.and_then(|b| b.find(&full)) else { return false };
+        let same = old.folder
+            && old.note.is_none()
+            && old.path == full
+            && (old.modified, old.created) == (item.stamp.modified, item.stamp.created)
+            && looks_alike(old.attributes, item.stamp.attributes);
+        if same {
+            mark(&mut against.lines, line, true);
+        }
+        same
     }
 
     fn link(&mut self, root: usize, path: String, stamp: Stamp) -> Result<(), String> {
@@ -191,7 +363,9 @@ impl<'a> Scan<'a> {
             Err(e) => return self.failed(item, Note::Denied, Some(e.to_string())),
         };
         let there = to.as_deref().and_then(holds);
-        self.add(item)?;
+        if !self.is_known(&item) {
+            self.add(item)?;
+        }
         let (mut files, mut below) = (Vec::new(), Vec::new());
         for entry in list {
             let named = entry.and_then(|e| Ok((e.metadata()?, e.file_name())));
@@ -205,6 +379,12 @@ impl<'a> Scan<'a> {
             };
             let stamp = platform::stamp(&meta);
             let shown = name.to_string_lossy().into_owned();
+            if let Some(against) = &self.against {
+                let of_windows = from.parent().is_none() && OF_WINDOWS.contains(&shown.to_lowercase().as_str());
+                if of_windows || against.leave.takes(&from.join(&name)) {
+                    continue;
+                }
+            }
             let path = if path.is_empty() { shown.clone() } else { format!("{path}\\{shown}") };
             if name.to_str().is_none() {
                 let item = Self::item(root, path, ItemKind::File, stamp);
@@ -220,11 +400,12 @@ impl<'a> Scan<'a> {
                     to: seen.then(|| to.as_ref().unwrap().join(&name)),
                 });
             } else {
-                files.push((path, stamp, shown.to_lowercase()));
+                files.push((path, stamp, name));
             }
         }
         for (path, stamp, name) in files {
-            self.file(root, path, stamp, there.as_ref().and_then(|t| t.get(&name)))?;
+            let seen = there.as_ref().and_then(|t| t.get(&name.to_string_lossy().to_lowercase()));
+            self.file(root, path, stamp, &from.join(&name), seen)?;
         }
         folders.extend(below.into_iter().rev());
         Ok(())

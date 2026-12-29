@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type Result<T> = std::result::Result<T, String>;
 
-const MIGRATIONS: [&str; 1] = [include_str!("../migrations/1.sql")];
+const MIGRATIONS: [&str; 2] = [include_str!("../migrations/1.sql"), include_str!("../migrations/2.sql")];
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
@@ -31,8 +31,10 @@ pub struct Event {
     pub text: String,
 }
 
-const JOB: &str = "id, token, work, state, reason, roots, target, options, place, scanned, created, started, finished, active, kept, history";
-const ITEM: &str = "id, root, path, kind, size, modified, created, attributes, state, durable, source_key, part_key, final, decision, note, detail";
+const JOB: &str = "id, token, work, state, reason, roots, target, options, place, scanned, created, started, finished, active, kept, history, backup, plan";
+const ITEM: &str = "id, root, path, kind, size, modified, created, attributes, state, durable, source_key, part_key, final, decision, note, detail, sum, origin";
+
+const BACKUP: &str = "id, token, name, roots, folder, wishes, created, tried, done, problem, dates";
 
 /// Something in the database that this version cannot read.
 fn odd(at: usize) -> rusqlite::Error {
@@ -69,6 +71,8 @@ fn job(row: &Row) -> rusqlite::Result<Job> {
         active: row.get(13)?,
         kept: row.get::<_, i64>(14)? as u64,
         history: json(row, 15)?,
+        backup: row.get(16)?,
+        plan: json(row, 17)?,
     })
 }
 
@@ -92,13 +96,31 @@ fn item(row: &Row) -> rusqlite::Result<Item> {
         decision: maybe(row, 13, Decision::parse)?,
         note: maybe(row, 14, Note::parse)?,
         detail: row.get(15)?,
+        sum: row.get(16)?,
+        origin: row.get(17)?,
+    })
+}
+
+fn backup(row: &Row) -> rusqlite::Result<Backup> {
+    Ok(Backup {
+        id: row.get(0)?,
+        token: row.get(1)?,
+        name: row.get(2)?,
+        roots: json(row, 3)?,
+        folder: json(row, 4)?,
+        wishes: json(row, 5)?,
+        created: row.get(6)?,
+        tried: row.get(7)?,
+        done: row.get(8)?,
+        problem: row.get(9)?,
+        dates: json(row, 10)?,
     })
 }
 
 fn save(db: &Connection, i: &Item) -> rusqlite::Result<()> {
     db.prepare_cached(
         "UPDATE items SET size=?2, modified=?3, created=?4, attributes=?5, state=?6, durable=?7, source_key=?8, part_key=?9, \
-         final=?10, decision=?11, note=?12, detail=?13 WHERE id=?1",
+         final=?10, decision=?11, note=?12, detail=?13, sum=?14, origin=?15 WHERE id=?1",
     )?
     .execute(params![
         i.id,
@@ -114,6 +136,8 @@ fn save(db: &Connection, i: &Item) -> rusqlite::Result<()> {
         i.decision.map(Decision::text),
         i.note.map(Note::text),
         i.detail,
+        i.sum,
+        i.origin,
     ])?;
     // The checksums have done their work.
     if matches!(i.state, ItemState::Done | ItemState::Same | ItemState::Skipped | ItemState::Removing) {
@@ -153,8 +177,10 @@ impl Store {
         Ok(out)
     }
 
-    pub fn add_job(&self, new: &NewJob, roots: &[Root], target: &Place) -> Result<i64> {
+    pub fn add_job(&self, new: &NewJob, roots: &[Root], target: &Place, plan: Option<(i64, &Plan)>) -> Result<i64> {
         let text = |v: serde_json::Result<String>| v.map_err(say);
+        let (backup, plan) = (plan.map(|p| p.0), plan.map(|p| p.1.clone()).unwrap_or_default());
+        let plan = text(serde_json::to_string(&plan))?;
         let (roots, place, options) = (
             text(serde_json::to_string(roots))?,
             text(serde_json::to_string(target))?,
@@ -162,9 +188,9 @@ impl Store {
         );
         let id = self.all_or_nothing(|db| {
             db.execute(
-                "INSERT INTO jobs (token, work, state, roots, target, options, place, created) \
-                 VALUES (lower(hex(randomblob(4))), ?1, 'queued', ?2, ?3, ?4, (SELECT coalesce(max(place), 0) + 1 FROM jobs), ?5)",
-                params![new.work.text(), roots, place, options, now()],
+                "INSERT INTO jobs (token, work, state, roots, target, options, place, created, backup, plan) \
+                 VALUES (lower(hex(randomblob(4))), ?1, 'queued', ?2, ?3, ?4, (SELECT coalesce(max(place), 0) + 1 FROM jobs), ?5, ?6, ?7)",
+                params![new.work.text(), roots, place, options, now(), backup, plan],
             )?;
             Ok(db.last_insert_rowid())
         })?;
@@ -242,7 +268,40 @@ impl Store {
 
     /// Looking for the files begins, once more if it was interrupted.
     pub fn begin_scan(&self, id: i64) -> Result<()> {
-        self.db().execute("DELETE FROM items WHERE job=?1", [id]).map(drop).map_err(say)
+        self.all_or_nothing(|db| {
+            db.execute("DELETE FROM items WHERE job=?1", [id])?;
+            db.execute("UPDATE jobs SET scanned=0, same=NULL, same_files=0, same_bytes=0 WHERE id=?1", [id]).map(drop)
+        })
+    }
+
+    pub fn set_plan(&self, id: i64, plan: &Plan) -> Result<()> {
+        let text = serde_json::to_string(plan).map_err(say)?;
+        self.db().execute("UPDATE jobs SET plan=?2 WHERE id=?1", params![id, text]).map(drop).map_err(say)
+    }
+
+    /// Which lines of the last list of a backup are still true.
+    pub fn set_same(&self, id: i64, lines: &[u8], count: Count) -> Result<()> {
+        self.db()
+            .execute(
+                "UPDATE jobs SET same=?2, same_files=?3, same_bytes=?4 WHERE id=?1",
+                params![id, lines, count.files as i64, count.bytes as i64],
+            )
+            .map(drop)
+            .map_err(say)
+    }
+
+    pub fn same(&self, id: i64) -> Result<(Vec<u8>, Count)> {
+        self.db()
+            .query_row("SELECT coalesce(same, x''), same_files, same_bytes FROM jobs WHERE id=?1", [id], |r| {
+                let count = Count { files: r.get::<_, i64>(1)? as u64, bytes: r.get::<_, i64>(2)? as u64 };
+                Ok((r.get(0)?, count))
+            })
+            .map_err(say)
+    }
+
+    /// Every file and folder of a job, a page at a time. `after`: the last one of the page before.
+    pub fn after(&self, job: i64, after: i64) -> Result<Vec<Item>> {
+        self.items("job=?1 AND id>?2 ORDER BY id LIMIT 5000", params![job, after])
     }
 
     pub fn end_scan(&self, id: i64) -> Result<()> {
@@ -252,8 +311,8 @@ impl Store {
     pub fn add_items(&self, job: i64, items: &[Item]) -> Result<()> {
         self.all_or_nothing(|db| {
             let mut add = db.prepare_cached(
-                "INSERT INTO items (job, root, path, kind, size, modified, created, attributes, state, decision, note, detail) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                "INSERT INTO items (job, root, path, kind, size, modified, created, attributes, state, decision, note, detail, \
+                 source_key, sum, origin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             )?;
             for i in items {
                 add.execute(params![
@@ -269,6 +328,9 @@ impl Store {
                     i.decision.map(Decision::text),
                     i.note.map(Note::text),
                     i.detail,
+                    i.source_key,
+                    i.sum,
+                    i.origin,
                 ])?;
             }
             Ok(())
@@ -366,6 +428,18 @@ impl Store {
             })
             .map_err(say)?;
         let mut out = Tally::default();
+        // What a backup has already is not listed file by file.
+        let same = db
+            .prepare_cached("SELECT same_files, same_bytes FROM jobs WHERE id=?1")
+            .and_then(|mut s| {
+                s.query_row([job], |r| {
+                    Ok(Count { files: r.get::<_, i64>(0)? as u64, bytes: r.get::<_, i64>(1)? as u64 })
+                })
+                .optional()
+            })
+            .map_err(say)?
+            .unwrap_or_default();
+        (out.all, out.same) = (same, same);
         for row in rows {
             let (state, files, bytes) = row.map_err(say)?;
             let count = out.of(state);
@@ -393,6 +467,65 @@ impl Store {
         ask.query_map([job], |r| Ok(Event { at: r.get(0)?, kind: r.get(1)?, text: r.get(2)? }))
             .and_then(Iterator::collect)
             .map_err(say)
+    }
+
+    // Backups
+
+    /// Something that nobody else has.
+    pub fn token(&self) -> Result<String> {
+        self.db().query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0)).map_err(say)
+    }
+
+    pub fn add_backup(&self, b: &Backup) -> Result<i64> {
+        let text = |v: serde_json::Result<String>| v.map_err(say);
+        let (roots, folder, wishes, dates) = (
+            text(serde_json::to_string(&b.roots))?,
+            text(serde_json::to_string(&b.folder))?,
+            text(serde_json::to_string(&b.wishes))?,
+            text(serde_json::to_string(&b.dates))?,
+        );
+        let db = self.db();
+        db.execute(
+            "INSERT INTO backups (token, name, roots, folder, wishes, created, dates) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![b.token, b.name, roots, folder, wishes, now(), dates],
+        )
+        .map_err(say)?;
+        Ok(db.last_insert_rowid())
+    }
+
+    pub fn save_backup(&self, b: &Backup) -> Result<()> {
+        let text = |v: serde_json::Result<String>| v.map_err(say);
+        let (roots, folder, wishes, dates) = (
+            text(serde_json::to_string(&b.roots))?,
+            text(serde_json::to_string(&b.folder))?,
+            text(serde_json::to_string(&b.wishes))?,
+            text(serde_json::to_string(&b.dates))?,
+        );
+        self.db()
+            .execute(
+                "UPDATE backups SET name=?2, roots=?3, folder=?4, wishes=?5, tried=?6, done=?7, problem=?8, dates=?9 WHERE id=?1",
+                params![b.id, b.name, roots, folder, wishes, b.tried, b.done, b.problem, dates],
+            )
+            .map(drop)
+            .map_err(say)
+    }
+
+    pub fn backups(&self) -> Result<Vec<Backup>> {
+        let db = self.db();
+        let mut ask = db.prepare_cached(&format!("SELECT {BACKUP} FROM backups ORDER BY id")).map_err(say)?;
+        ask.query_map([], backup).and_then(Iterator::collect).map_err(say)
+    }
+
+    pub fn backup(&self, id: i64) -> Result<Backup> {
+        self.db()
+            .query_row(&format!("SELECT {BACKUP} FROM backups WHERE id=?1"), [id], backup)
+            .optional()
+            .map_err(say)?
+            .ok_or_else(|| "This backup is no longer in the list.".into())
+    }
+
+    pub fn forget_backup(&self, id: i64) -> Result<()> {
+        self.db().execute("DELETE FROM backups WHERE id=?1", [id]).map(drop).map_err(say)
     }
 
     pub fn setting(&self, name: &str) -> Result<Option<String>> {

@@ -117,7 +117,9 @@ pub fn program() {
     let engine = Engine::open(Path::new(&data)).unwrap();
     let job = std::env::var("KAERU_TEST_JOB").unwrap_or_default();
     if !job.is_empty() {
-        engine.call("create", &serde_json::from_str(&job).unwrap()).unwrap();
+        let job: Value = serde_json::from_str(&job).unwrap();
+        // Anything else than a new copy is named.
+        engine.call(job["call"].as_str().unwrap_or("create"), job.get("args").unwrap_or(&job)).unwrap();
     }
     while !engine.is_idle() {
         std::thread::sleep(Duration::from_millis(5));

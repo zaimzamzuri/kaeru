@@ -403,6 +403,35 @@ pub fn check(
     }
 }
 
+/// The same for a whole file, and its own BLAKE3 while it is read anyway. None: something in it is different.
+pub fn check_whole(
+    file: &File,
+    way: Way,
+    size: u64,
+    sums: &dyn Fn(u64) -> Option<Sum>,
+    buffers: &mut Buffers,
+    control: &Control,
+    seen: &dyn Fn(u64),
+) -> Result<Option<Sum>, Trouble> {
+    let (mut part, mut whole) = (blake3::Hasher::new(), blake3::Hasher::new());
+    let fine = each(file, way, (0, size), buffers, control, seen, &mut |block| {
+        part.update(block.data());
+        whole.update(block.data());
+        let end = block.at + block.long as u64;
+        if !end.is_multiple_of(SEGMENT) && end != size {
+            return true;
+        }
+        let sum = *part.finalize().as_bytes();
+        part.reset();
+        sums(block.at / SEGMENT) == Some(sum)
+    });
+    match fine {
+        Ok(true) => Ok(Some(*whole.finalize().as_bytes())),
+        Ok(false) | Err(Trouble::Changed) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The checksums of a whole file that people compare with those of others: SHA-256 and BLAKE3.
 pub fn sums(
     file: &File,
