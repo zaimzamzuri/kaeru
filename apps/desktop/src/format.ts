@@ -215,7 +215,7 @@ export function sharePart(s: Share): number | null {
 }
 
 export const deviceSays = (d: Device) =>
-  d.paused ? "Paused" : d.connected ? (d.speed > 0 ? `${size(d.speed)}/s` : "Connected") : d.seen ? `Away since ${day(d.seen).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(d.seen)}` : "Not seen yet";
+  d.paused ? "Paused" : d.connected ? "Connected" : d.seen ? `Away since ${day(d.seen).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(d.seen)}` : "Not seen yet";
 
 /** A code as it is written: capital letters in groups of four. */
 export const asCode = (typed: string) => (typed.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12).match(/.{1,4}/g) ?? []).join("-");

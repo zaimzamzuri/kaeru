@@ -4,10 +4,11 @@ use crate::frame::{Area, Frame};
 use crate::{NAME, tray};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::utils::config::Color;
 use tauri::webview::NewWindowResponse;
 use tauri::{
@@ -67,6 +68,7 @@ pub struct Shell {
     kept: Mutex<Kept>,
     jobs: Mutex<BTreeMap<i64, Brief>>,
     backups: Mutex<BTreeMap<i64, Known>>,
+    others: Mutex<Option<Others>>,
     /// The page with which the next window begins.
     pub page: Mutex<Option<String>>,
     theme: Mutex<String>,
@@ -150,6 +152,63 @@ fn told(before: Option<Known>, backup: &Value) -> (Known, Option<(&'static str, 
     (now, news)
 }
 
+/// What is known of the folders that are shared with other computers.
+#[derive(Debug, Default)]
+struct Others {
+    offers: BTreeSet<String>,
+    /// Those that were the same everywhere at least once.
+    done: BTreeSet<i64>,
+    /// Since when something is not in step, and whether that was said.
+    trouble: BTreeMap<i64, (Instant, bool)>,
+}
+
+/// A document that is open somewhere is not in step for a while. That helps nobody to know.
+const PATIENCE: Duration = Duration::from_secs(600);
+
+impl Others {
+    /// What is said, if the window is closed: who offers something, that a folder is the same for the first time, and what is
+    /// not in step for long.
+    fn hear(before: Option<Others>, sync: &Value, now: Instant) -> (Others, Vec<(&'static str, String)>) {
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let (first, before) = (before.is_none(), before.unwrap_or_default());
+        let (mut out, mut news) = (Others::default(), Vec::new());
+        for offer in sync["offers"].as_array().into_iter().flatten() {
+            let id = format!("{} {}", offer["device"], offer["folder"]);
+            if !before.offers.contains(&id) {
+                news.push((
+                    "A folder is offered to you",
+                    format!("{} shares {}.", text(&offer["name"]), text(&offer["label"])),
+                ));
+            }
+            out.offers.insert(id);
+        }
+        for share in sync["shares"].as_array().into_iter().flatten() {
+            let (id, label) = (share["id"].as_i64().unwrap_or(0), text(&share["label"]));
+            if !share["same"].is_null() {
+                if !before.done.contains(&id) {
+                    news.push((
+                        "The folders are the same",
+                        format!("From now on every change of {label} goes over by itself."),
+                    ));
+                }
+                out.done.insert(id);
+            }
+            if share["state"] == "trouble" {
+                let (since, mut said) = before.trouble.get(&id).copied().unwrap_or((now, false));
+                if !said && now.duration_since(since) > PATIENCE {
+                    said = true;
+                    news.push(("A folder is not in step", format!("Open Kaeru to see what stops {label}.")));
+                }
+                out.trouble.insert(id, (since, said));
+            }
+        }
+        if first {
+            news.clear();
+        }
+        (out, news)
+    }
+}
+
 /// What is said about a check that is over, if the window is closed.
 fn verdict(check: &Value) -> Option<(&'static str, String)> {
     let count = |kind: &str| check["counts"][kind].as_u64().unwrap_or(0);
@@ -208,6 +267,7 @@ impl Shell {
             kept: Mutex::new(kept),
             jobs: Mutex::default(),
             backups: Mutex::default(),
+            others: Mutex::default(),
             page: Mutex::default(),
             theme: Mutex::new("system".into()),
             notify: AtomicBool::new(true),
@@ -279,6 +339,21 @@ impl Shell {
             && app.get_webview_window(WINDOW).is_none()
         {
             tray::say(app, title, &text);
+        }
+    }
+
+    /// How it is with the other computers.
+    pub fn sync(&self, app: &AppHandle, sync: &Value) {
+        let news = {
+            let mut others = self.others.lock().unwrap();
+            let (now, news) = Others::hear(others.take(), sync, Instant::now());
+            *others = Some(now);
+            news
+        };
+        if self.notify.load(Ordering::Relaxed) && app.get_webview_window(WINDOW).is_none() {
+            for (title, text) in news {
+                tray::say(app, title, &text);
+            }
         }
     }
 
@@ -492,6 +567,30 @@ mod tests {
         assert_eq!(news(Some(&run("running")), &run("waiting_space")).unwrap().1, "Backup of a to b");
         let check = json!({ "what": "backup", "folder": r"E:\Mine", "date": "2026-12-29 14.30", "state": "done", "counts": { "match": 3 } });
         assert_eq!(verdict(&check), Some(("The backup is as it was written", "Mine of 2026-12-29 14.30".into())));
+    }
+
+    #[test]
+    fn other_computers_are_quiet() {
+        let begin = Instant::now();
+        let view = |offers: Value, state: &str, same: Value| json!({ "offers": offers, "shares": [{ "id": 1, "label": "Work", "state": state, "same": same }] });
+        let offer = || json!([{ "device": 2, "folder": "ab", "name": "Laptop", "label": "Music" }]);
+        let mut before = None;
+        let mut hear = |v: Value, minutes: u64| {
+            let (now, news) = Others::hear(before.take(), &v, begin + Duration::from_secs(minutes * 60));
+            before = Some(now);
+            news.into_iter().map(|n| n.0).collect::<Vec<_>>()
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(hear(view(json!([]), "busy", Value::Null), 0), none);
+        assert_eq!(hear(view(json!([]), "same", json!(5)), 1), ["The folders are the same"]);
+        assert_eq!(hear(view(offer(), "same", json!(6)), 1), ["A folder is offered to you"]);
+        assert_eq!(hear(view(offer(), "trouble", json!(6)), 2), none);
+        assert_eq!(hear(view(offer(), "same", json!(7)), 9), none, "it was open somewhere, and that is over");
+        assert_eq!(hear(view(offer(), "trouble", json!(7)), 20), none);
+        assert_eq!(hear(view(offer(), "trouble", json!(7)), 31), ["A folder is not in step"]);
+        assert_eq!(hear(view(offer(), "trouble", json!(7)), 60), none, "once is enough");
+        // What was there already when Kaeru began is no news.
+        assert!(Others::hear(None, &view(offer(), "same", json!(7)), begin).1.is_empty());
     }
 
     #[test]

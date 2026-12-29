@@ -3,12 +3,11 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Try } from "./App";
 import { ask, choose } from "./bridge";
 import { asCode, deviceSays, files, leaf, long, size } from "./format";
+import { USUAL } from "./NewBackup";
 import type { Device, Offer, Share, Sync, SyncWay, SyncWishes } from "./types";
 
 type Asked = { attempt: Try; close: () => void };
 const WAYS: [SyncWay, string, string][] = [["both", "Both ways", ""], ["send", "Only send", "What the others change does not come here."], ["take", "Only take", "What you change here does not go to the others."]];
-/** What nobody wants on another computer. */
-const LEFT = ["~$*", "*.tmp", "Thumbs.db", "desktop.ini"];
 
 function Box({ title, close, roomy, children }: { title: string; close: () => void; roomy?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
@@ -76,9 +75,10 @@ export function Connect({ sync, attempt, close }: Asked & { sync: Sync }) {
   );
 }
 
+const fours = (mark: string) => mark.match(/.{1,4}/g)?.join(" ");
 /** Whoever wants to be sure compares these on both computers. */
 const Marks = ({ device, sync }: { device: Device; sync: Sync }) => (
-  <dl className="marks"><div><dt>{device.name}</dt><dd>{device.mark}</dd></div><div><dt>This computer</dt><dd>{sync.mark}</dd></div></dl>
+  <dl className="marks"><div><dt>{device.name}</dt><dd>{fours(device.mark)}</dd></div><div><dt>This computer</dt><dd>{fours(sync.mark)}</dd></div></dl>
 );
 
 function Ways({ value, change }: { value: SyncWay; change: (w: SyncWay) => void }) {
@@ -96,7 +96,7 @@ const Whom = ({ sync, value, change }: { sync: Sync; value: number[]; change: (i
 type Rest = { leave_out: string[]; days: number };
 const RestOf = ({ value, change }: { value: Rest; change: (r: Rest) => void }) => (
   <>
-    <label><span>Keep old versions, in days<small>What is replaced or removed goes to .kaeru\\old in the folder. 0 keeps it for ever.</small></span><input type="number" min={0} max={36500} value={value.days} onChange={(e) => change({ ...value, days: Math.max(0, Math.floor(e.target.valueAsNumber || 0)) })} /></label>
+    <label><span>Keep old versions, in days<small>What is replaced or removed goes to .kaeru\old in the folder. 0 keeps it for ever.</small></span><input type="number" min={0} max={36500} value={value.days} onChange={(e) => change({ ...value, days: Math.max(0, Math.floor(e.target.valueAsNumber || 0)) })} /></label>
     <label className="long"><span>Leave out<small>One on each line: a name such as node_modules or *.tmp, or a whole path.</small></span><textarea rows={4} spellCheck={false} value={value.leave_out.join("\n")} onChange={(e) => change({ ...value, leave_out: e.target.value.split("\n") })} /></label>
   </>
 );
@@ -116,7 +116,7 @@ export function NewShare({ path: first, sync, attempt, close }: Asked & { path: 
   const [name, setName] = useState("");
   const [whom, setWhom] = useState(sync.devices.length === 1 ? [sync.devices[0].id] : []);
   const [way, setWay] = useState<SyncWay>("both");
-  const [rest, setRest] = useState<Rest>({ leave_out: LEFT, days: 30 });
+  const [rest, setRest] = useState<Rest>({ leave_out: USUAL.leave_out, days: 30 });
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const cloud = useAnyway();
@@ -203,7 +203,7 @@ export function DeviceBox({ device, sync, attempt, close }: Asked & { device: De
   const save = async () => { if (await attempt(() => ask("device_set", { id: device.id, name: name.trim() || device.name, at: at.trim() }))) close(); };
   return (
     <Box title={device.name} close={close}>
-      <p className="plan">{deviceSays(device)}{device.at && `, ${device.at}`}{!device.connected && device.seen ? `. Seen ${long(device.seen)}` : ""}</p>
+      <p className="plan">{device.connected || !device.seen ? deviceSays(device) : `Away since ${long(device.seen)}`}{device.at && `, ${device.at}`}{device.speed > 0 && `. The line was tried: ${size(device.speed)}/s`}</p>
       <div className="choices">
         <label><span>Name</span><input type="text" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>
         <label><span>Address<small>Only if it is not found by itself.</small></span><input type="text" spellCheck={false} value={at} placeholder={device.at || "192.168.1.20"} onChange={(e) => setAt(e.target.value)} /></label>

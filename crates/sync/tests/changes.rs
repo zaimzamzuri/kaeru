@@ -58,9 +58,14 @@ fn a_chain_of_three() {
     let id = b.share()["id"].clone();
     b.call("share_set", json!({ "id": id, "devices": [b.device(&a), c_there] }));
     c.take(&b, json!({}));
-    // The others are not touched before C has pressed Start.
-    let ready = c.wait_state("ready");
-    assert_eq!((&ready["get"]["files"], &ready["send"]["files"]), (&json!(1), &json!(1)), "{ready:#}");
+    // The others are not touched before C has pressed Start. The time is said, and stays when something is counted again.
+    c.wait("how long", |v| v["shares"][0]["left_ms"].is_i64());
+    c.write("d.txt", "d");
+    let ready = c.wait("counted again", |v| v["shares"][0]["send"]["files"] == 2 && v["shares"][0]["left_ms"].is_i64());
+    let ready = &ready["shares"][0];
+    std::fs::remove_file(c.at("d.txt")).unwrap();
+    c.wait("and again", |v| v["shares"][0]["send"]["files"] == 1);
+    assert_eq!((&ready["get"]["files"], &ready["send"]["files"]), (&json!(1), &json!(2)), "{ready:#}");
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!((a.tree().len(), b.tree().len(), c.tree().len()), (1, 1, 2));
     c.start();

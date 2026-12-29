@@ -968,7 +968,8 @@ impl Inner {
 
     /// How fast the line is, before anything goes over it.
     fn measure(self: &Arc<Self>, conn: &Arc<Conn>) {
-        if conn.speed.swap(1, Ordering::SeqCst) != 0 {
+        // Once for every line. 1 says that it is being tried.
+        if conn.speed.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return;
         }
         let (me, conn) = (self.clone(), conn.clone());
@@ -1270,8 +1271,17 @@ impl Inner {
                 }
                 let settled = tally.wanted.is_empty()
                     && tally.send.iter().all(|(d, a)| a.files == 0 || !others.get(d).is_some_and(|o| o.1));
-                *locked(&work.tally) = Some(tally);
+                let here = tally.here.clone();
+                let before = locked(&work.tally).replace(tally);
                 *locked(&work.counted) = (Instant::now(), began.elapsed());
+                // Whoever has not said yes yet is told how much it would be.
+                if before.is_none_or(|b| b.here != here) {
+                    for conn in self.all_conns() {
+                        if partners.contains(&conn.device) && conn.folder(&work.share.id).is_none() {
+                            self.tell_folders(&conn);
+                        }
+                    }
+                }
                 if settled && self.is_compared(&work) && work.started.load(Ordering::Relaxed) {
                     let _ = self.index.set_same(work.share.n, now());
                 }
@@ -1812,7 +1822,7 @@ impl Inner {
             id: d.n,
             mark: d.key.mark(),
             connected: conn.is_some(),
-            speed: conn.map_or(0, |c| c.speed.load(Ordering::Relaxed)),
+            speed: conn.map(|c| c.speed.load(Ordering::Relaxed)).filter(|s| *s > 1).unwrap_or(0),
             name: d.name,
             paused: d.paused,
             at: d.at,

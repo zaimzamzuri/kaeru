@@ -61,7 +61,7 @@ function Before({ share, devices }: { share: Share; devices: Device[] }) {
         {share.conflicts > 0 && <strong>{files(share.conflicts)} {share.conflicts === 1 ? "is" : "are"} different on both sides. The newer one stays, and the other one is kept beside it. </strong>}
         {share.old > 0 && `${files(share.old)} here ${share.old === 1 ? "is" : "are"} replaced or removed, and kept as old versions. `}
         {share.conflicts === 0 && share.old === 0 && "Nothing that is there now is replaced. "}
-        {share.small > 0 && `${share.small.toLocaleString()} only get another name or time. `}
+        {share.small > 0 && `${files(share.small)} only ${share.small === 1 ? "gets" : "get"} another name or time. `}
       </p>
     </div>
   );

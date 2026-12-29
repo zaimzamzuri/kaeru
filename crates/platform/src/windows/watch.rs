@@ -42,6 +42,9 @@ impl Drop for Event {
     }
 }
 
+/// Says that it listens now, or why it cannot.
+type Tell = std::sync::mpsc::Sender<io::Result<()>>;
+
 /// Listens until it is dropped.
 pub struct FolderWatch {
     stop: std::sync::Arc<Event>,
@@ -59,15 +62,24 @@ impl FolderWatch {
             .open(super::long(folder))?;
         let (stop, changed) = (std::sync::Arc::new(Event::new()?), Event::new()?);
         let end = stop.clone();
+        // Whoever looks at everything next must not miss what happens meanwhile, so this comes back when Windows listens.
+        let (tell, listens) = std::sync::mpsc::channel();
+        let mut tell = Some(tell);
         let thread = std::thread::Builder::new().name("folder".into()).spawn(move || {
-            while let Ok(what) = once(&open, &changed, &end) {
-                match what {
-                    Some(paths) => hear(Some(paths).filter(|p| !p.is_empty())),
-                    None => return,
+            loop {
+                match once(&open, &changed, &end, &mut tell) {
+                    Ok(Some(paths)) => hear(Some(paths).filter(|p| !p.is_empty())),
+                    Ok(None) => return,
+                    Err(e) => {
+                        return match tell.take() {
+                            Some(tell) => drop(tell.send(Err(e))),
+                            None => hear(None),
+                        };
+                    }
                 }
             }
-            hear(None);
         })?;
+        listens.recv().unwrap_or_else(|_| Err(io::ErrorKind::BrokenPipe.into()))?;
         Ok(FolderWatch { stop, thread: Some(thread) })
     }
 }
@@ -83,7 +95,7 @@ impl Drop for FolderWatch {
 }
 
 /// Waits for the next changes. None: nobody wants to know any more. No paths: there were too many.
-fn once(folder: &File, changed: &Event, stop: &Event) -> io::Result<Option<Vec<String>>> {
+fn once(folder: &File, changed: &Event, stop: &Event, tell: &mut Option<Tell>) -> io::Result<Option<Vec<String>>> {
     let mut room = vec![0u32; ROOM];
     let what = FILE_NOTIFY_CHANGE_FILE_NAME
         | FILE_NOTIFY_CHANGE_DIR_NAME
@@ -99,6 +111,9 @@ fn once(folder: &File, changed: &Event, stop: &Event) -> io::Result<Option<Vec<S
         let handle = folder.as_raw_handle();
         let size = (room.len() * 4) as u32;
         worked(ReadDirectoryChangesW(handle, room.as_mut_ptr().cast(), size, 1, what, null_mut(), &mut over, None))?;
+        if let Some(tell) = tell.take() {
+            let _ = tell.send(Ok(()));
+        }
         let both = [changed.0, stop.0];
         let which = WaitForMultipleObjects(2, both.as_ptr(), 0, INFINITE);
         let mut got = 0u32;
