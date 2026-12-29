@@ -1,4 +1,5 @@
 //! Folders out of sight: only the mark changes, only folders that are certain are touched, and everything can be taken back.
+#![cfg(windows)]
 
 mod common;
 

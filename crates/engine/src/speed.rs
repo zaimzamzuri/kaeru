@@ -8,6 +8,22 @@ const WINDOW: Duration = Duration::from_secs(6);
 /// The line has at most this many points. Then two become one.
 const POINTS: usize = 240;
 
+/// "3.4 GB", as Windows counts.
+pub fn size(bytes: u64) -> String {
+    const NAMES: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut name = 0;
+    while value >= 999.5 && name < NAMES.len() - 1 {
+        value /= 1024.0;
+        name += 1;
+    }
+    if name == 0 || value >= 99.5 {
+        format!("{value:.0} {}", NAMES[name])
+    } else {
+        format!("{value:.1} {}", NAMES[name])
+    }
+}
+
 pub struct Speed {
     began: Instant,
     /// Milliseconds and bytes from before this run.

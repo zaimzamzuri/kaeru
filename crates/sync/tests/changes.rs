@@ -172,21 +172,27 @@ fn one_way() {
 
 #[test]
 fn a_file_that_is_in_use_and_one_that_is_locked() {
-    use std::os::windows::fs::OpenOptionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = two(dir.path(), json!({}));
-    // A program on B has the file open and lets nobody replace it.
-    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(b.at("base.txt")).unwrap();
+    // A program on B has the file open and lets nobody replace it. Only Windows has that.
+    #[cfg(windows)]
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(1).open(b.at("base.txt")).unwrap()
+    };
     a.write("base.txt", "newer");
     let mut only = std::fs::metadata(a.at("other/x.txt")).unwrap().permissions();
     only.set_readonly(true);
     a.write("other/y.txt", "y");
     std::fs::set_permissions(a.at("other/y.txt"), only).unwrap();
-    let view = b.wait("trouble", |v| v["shares"][0]["problems"] == 1);
-    let why = b.call("share_problems", json!({ "id": view["shares"][0]["id"] }));
-    assert_eq!(why, json!([{ "path": "base.txt", "why": "It is open in another program." }]));
-    assert_eq!(b.read("base.txt"), "base");
-    drop(held);
+    #[cfg(windows)]
+    {
+        let view = b.wait("trouble", |v| v["shares"][0]["problems"] == 1);
+        let why = b.call("share_problems", json!({ "id": view["shares"][0]["id"] }));
+        assert_eq!(why, json!([{ "path": "base.txt", "why": "It is open in another program." }]));
+        assert_eq!(b.read("base.txt"), "base");
+        drop(held);
+    }
     b.wait("the new one", |_| b.read("base.txt") == "newer");
     // Files that may only be read are replaced and removed like all others.
     b.wait("the locked one", |_| b.read("other/y.txt") == "y");
@@ -267,8 +273,10 @@ fn folders_that_are_not_shared() {
     assert!(no(&a.at("other")).contains("inside the other"));
     assert!(no(&a.dir).contains("Kaeru keeps its own notes"));
     assert!(no(&a.at("base.txt")).contains("not a folder"));
-    assert!(no(std::path::Path::new(r"C:\")).contains("Windows"));
-    assert!(no(std::path::Path::new(r"C:\Windows\Temp")).contains("Windows"));
+    let of_the_system = if cfg!(windows) { [r"C:\", r"C:\Windows\Temp"] } else { ["/", "/usr/lib"] };
+    for path in of_the_system {
+        assert!(no(std::path::Path::new(path)).contains(platform::SYSTEM));
+    }
     assert!(no(std::path::Path::new("files")).contains("whole path"));
     assert!(a.try_call("share_new", json!({ "path": a.files(), "devices": [] })).unwrap_err().contains("at least one"));
 }
@@ -296,4 +304,134 @@ fn out_and_in_again() {
     a.call("share_set", json!({ "id": id, "devices": [to_b, to_c] }));
     b.wait("back", |_| b.read("one.txt") == "one");
     assert_eq!(all_same(&[&a, &b, &c]).len(), 3);
+}
+
+/// The problems of a folder: the names and why.
+fn problems(pc: &Pc) -> Vec<(String, String)> {
+    let all = pc.call("share_problems", json!({ "id": pc.share()["id"] }));
+    let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+    all.as_array().unwrap().iter().map(|p| (text(&p["path"]), text(&p["why"]))).collect()
+}
+
+/// An ä can be one letter or two. For the Mac that is the same name, for Windows it is not.
+#[test]
+fn letters_that_are_written_in_two_ways() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = two(dir.path(), json!({}));
+    let (one, two) = ("M\u{e4}rz.txt", "Ma\u{308}rz.txt");
+    a.write(two, "from the Finder");
+    std::fs::create_dir(a.at("U\u{308}bung")).unwrap();
+    a.write("U\u{308}bung/A\u{30a}.txt", "deep");
+    b.wait("it", |_| b.read(two) == "from the Finder" && b.read("U\u{308}bung/A\u{30a}.txt") == "deep");
+    all_same(&[&a, &b]);
+    // On the Mac everybody else gets the usual way to write it.
+    if cfg!(target_os = "macos") {
+        let names: Vec<_> = std::fs::read_dir(b.files()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(names.iter().any(|n| n == one) && names.iter().any(|n| n == "\u{dc}bung"), "{names:?}");
+        b.write(one, "back again");
+        a.wait("the change", |_| a.read(two) == "back again");
+        assert_eq!(all_same(&[&a, &b]).len(), 6);
+    } else {
+        // Two files, but others can only have one of them: the second one stays here, and it is told.
+        a.write(one, "another one");
+        a.wait("the problem", |v| v["shares"][0]["problems"] == 1);
+        let told = problems(&a);
+        assert!(told[0].0 == one && told[0].1.contains("two of this name"), "{told:?}");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!((a.read(one), a.read(two)), ("another one".into(), "from the Finder".into()));
+        assert_eq!((b.read(one), b.read(two)), (String::new(), "from the Finder".into()));
+        // It has the name for itself when the other one goes.
+        std::fs::remove_file(a.at(two)).unwrap();
+        a.call("share_look", json!({ "id": a.share()["id"] }));
+        b.wait("the other one", |_| b.read(one) == "another one" && b.read(two).is_empty());
+        all_same(&[&a, &b]);
+        assert!(problems(&a).is_empty());
+    }
+}
+
+/// Both have the same folder already, and one of them writes it as the Finder does. It does not become two folders.
+#[test]
+fn a_folder_that_is_written_in_two_ways() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, mut b) = two(dir.path(), json!({}));
+    b.end();
+    a.write("\u{dc}bung/same.txt", "same");
+    a.write("\u{dc}bung/\u{e4}.txt", "only on a");
+    std::fs::create_dir(b.at("U\u{308}bung")).unwrap();
+    b.write("U\u{308}bung/same.txt", "same");
+    b.write("U\u{308}bung/b.txt", "only on b");
+    b.begin();
+    let tree = all_same(&[&a, &b]);
+    assert_eq!(tree.len(), 7, "{tree:#?}");
+    // One of the two ways has won.
+    let ways = ["\u{dc}bung/later.txt", "U\u{308}bung/later.txt"];
+    a.write(ways.into_iter().find(|w| a.at(w).parent().unwrap().exists()).unwrap(), "later");
+    assert_eq!(b.wait("the later one", |_| b.tree().len() == 8)["shares"][0]["problems"], 0);
+    all_same(&[&a, &b]);
+    for pc in [&a, &b] {
+        assert_eq!(std::fs::read_dir(pc.files()).unwrap().count(), 4, "{}: {:#?}", pc.name, pc.tree());
+        assert!(problems(pc).is_empty() && !pc.old().iter().any(|o| o.contains("only")), "{:?}", pc.old());
+    }
+}
+
+/// Somebody writes the name of a folder in another way, or with other letters. Nothing in it goes, not even for a moment.
+#[test]
+fn a_folder_that_gets_another_way_to_write_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = two(dir.path(), json!({}));
+    a.write("\u{dc}bung/deep/one.txt", "one");
+    a.write("\u{dc}bung/two.txt", "two");
+    let before = all_same(&[&a, &b]);
+    assert_eq!(before.len(), 7, "{before:#?}");
+    std::fs::rename(a.at("\u{dc}bung"), a.at("U\u{308}bung")).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(all_same(&[&a, &b]), before);
+    std::fs::rename(a.at("other"), a.at("OTHER")).unwrap();
+    b.wait("other letters", |_| b.tree().contains_key("OTHER\\x.txt"));
+    let after = all_same(&[&a, &b]);
+    assert_eq!(after.len(), 7, "{after:#?}");
+    for pc in [&a, &b] {
+        assert!(problems(pc).is_empty() && pc.old().is_empty(), "{}: {:?}", pc.name, pc.old());
+    }
+}
+
+/// What the Finder and Explorer put into a folder for themselves keeps no folder from going.
+#[test]
+fn a_folder_goes_with_what_the_finder_left_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = two(dir.path(), json!({}));
+    b.write("other/.DS_Store", "how the Finder shows it");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!a.at("other/.DS_Store").exists());
+    std::fs::remove_dir_all(a.at("other")).unwrap();
+    b.wait("it goes", |_| !b.at("other").exists());
+    assert_eq!(b.old(), [r"other\.DS_Store", r"other\x.txt"]);
+    assert_eq!(all_same(&[&a, &b]).len(), 1);
+}
+
+/// Only a Mac has these: they stay where they are, and hold up nothing.
+#[cfg(unix)]
+#[test]
+fn what_other_computers_cannot_have() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = two(dir.path(), json!({}));
+    std::os::unix::fs::symlink("/etc/hosts", a.files().join("way")).unwrap();
+    let made = std::process::Command::new("/usr/bin/mkfifo").arg(a.files().join("pipe")).status().unwrap();
+    assert!(made.success());
+    // Here this is one name, and on Windows it would be a file in a folder.
+    std::fs::write(a.files().join(r"base\odd.txt"), "odd").unwrap();
+    std::fs::write(a.files().join("what?.txt"), "odd").unwrap();
+    a.write("run.sh", "#!/bin/sh");
+    b.wait("the good one", |_| b.read("run.sh") == "#!/bin/sh");
+    a.call("share_look", json!({ "id": a.share()["id"] }));
+    a.wait("two problems", |v| v["shares"][0]["problems"] == 2);
+    let told = problems(&a);
+    assert!(told.iter().all(|p| p.1.contains("does not work on every computer")), "{told:?}");
+    assert_eq!(b.tree().len(), 4, "{:?}", b.tree());
+    // A program stays one when a new version of it comes from somewhere else.
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(b.at("run.sh"), PermissionsExt::from_mode(0o755)).unwrap();
+    a.write("run.sh", "#!/bin/sh\necho 2");
+    b.wait("the new one", |_| b.read("run.sh").ends_with('2'));
+    assert_eq!(std::fs::metadata(b.at("run.sh")).unwrap().permissions().mode() & 0o777, 0o755);
 }

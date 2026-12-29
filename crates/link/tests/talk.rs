@@ -4,9 +4,20 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-fn home(name: &str) -> Home {
-    let user = platform::user().unwrap();
-    Home { data: std::env::temp_dir(), door: format!("kaeru-test-{user}-{}-{name}", std::process::id()) }
+/// The folder goes when the test is over.
+fn home(name: &str) -> (Home, tempfile::TempDir) {
+    let (user, dir) = (platform::user().unwrap(), tempfile::tempdir().unwrap());
+    (Home { data: dir.path().into(), door: format!("kaeru-test-{user}-{}-{name}", std::process::id()) }, dir)
+}
+
+/// The bare door, without anybody who knows what to say.
+#[cfg(windows)]
+async fn knock(home: &Home) -> std::io::Result<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> {
+    tokio::net::windows::named_pipe::ClientOptions::new().open(format!(r"\\.\pipe\{}", home.door))
+}
+#[cfg(unix)]
+async fn knock(home: &Home) -> std::io::Result<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> {
+    tokio::net::UnixStream::connect(home.data.join("door")).await
 }
 
 fn serve(home: &Home) -> broadcast::Sender<Arc<str>> {
@@ -26,7 +37,7 @@ fn serve(home: &Home) -> broadcast::Sender<Arc<str>> {
 
 #[tokio::test]
 async fn questions_answers_and_events() {
-    let home = home("talk");
+    let (home, _dir) = home("talk");
     assert!(Client::connect(&home).await.is_err());
     let events = serve(&home);
     assert!(Server::new(&home).is_err(), "a second one must not get the same door");
@@ -51,13 +62,13 @@ async fn questions_answers_and_events() {
 #[tokio::test]
 async fn who_sends_nonsense_is_shown_out_and_the_others_do_not_notice() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let home = home("nonsense");
+    let (home, _dir) = home("nonsense");
     serve(&home);
     let (good, _hears) = Client::connect(&home).await.unwrap();
     for words in ["nonsense\n", "{\"id\":1,\"cmd\":", "[1,2]\n"] {
         let mut raw = loop {
             // Between two guests the door is taken for a moment.
-            match tokio::net::windows::named_pipe::ClientOptions::new().open(format!(r"\\.\pipe\{}", home.door)) {
+            match knock(&home).await {
                 Ok(raw) => break raw,
                 Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
             }
@@ -69,4 +80,21 @@ async fn who_sends_nonsense_is_shown_out_and_the_others_do_not_notice() {
         assert!(rest.is_empty() || String::from_utf8_lossy(&rest).contains("error"));
     }
     assert_eq!(good.call("double", json!({ "n": 4 })).await, Ok(json!(8)));
+}
+
+/// A service that was killed leaves its door behind. The next one takes it, but never that of one that still runs.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_door_that_was_left_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, dir) = home("left");
+    drop(std::os::unix::net::UnixListener::bind(dir.path().join("door")).unwrap());
+    assert!(dir.path().join("door").exists() && Client::connect(&home).await.is_err());
+    serve(&home);
+    assert!(Server::new(&home).is_err());
+    let (one, _) = Client::connect(&home).await.unwrap();
+    assert_eq!(one.call("double", json!({ "n": 4 })).await, Ok(json!(8)));
+    assert_eq!(dir.path().metadata().unwrap().permissions().mode() & 0o777, 0o700, "nobody else looks in");
+    let far = Home { data: dir.path().join("x".repeat(90)), ..home };
+    assert!(Server::new(&far).err().unwrap().to_string().contains("too long"));
 }

@@ -1,16 +1,45 @@
-//! What each system does in its own way. The engine only knows the functions named here, so another system needs another
-//! module with the same names and nothing else.
+//! What each system does in its own way. Everything else only knows the functions named here, so another system needs another
+//! module with the same names and nothing else. macOS has those that folders in step need.
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::*;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
-#[cfg(not(windows))]
-compile_error!("Kaeru runs on Windows for now. Another system needs its own module here, see docs/ARCHITECTURE.md.");
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!(
+    "Kaeru runs on Windows and macOS for now. Another system needs its own module here, see docs/architecture.md."
+);
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Milliseconds since 1970.
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The usual way to write a text: an ä is one letter, and not an a with two dots after it.
+pub fn composed(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return text.into();
+    }
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(text)
+}
+
+/// The way the Finder writes a text: the dots of an ä are a letter of their own.
+pub fn decomposed(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return text.into();
+    }
+    icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(text)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,11 +79,12 @@ impl Volume {
 
     /// FAT keeps times in steps of two seconds.
     pub fn coarse_times(&self) -> bool {
-        !self.format.eq_ignore_ascii_case("NTFS") && !self.format.eq_ignore_ascii_case("ReFS")
+        !["NTFS", "ReFS", "apfs"].iter().any(|f| self.format.eq_ignore_ascii_case(f))
     }
 }
 
-/// How a file looks from outside. Times are in the system's own steps of 100 nanoseconds.
+/// How a file looks from outside. Times are in steps of 100 nanoseconds since 1601 and attributes are those of Windows, on every
+/// system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     pub size: u64,

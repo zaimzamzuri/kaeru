@@ -6,7 +6,6 @@ use crate::versions::Than;
 use crate::words::Item;
 use crate::{Mutex, locked};
 use engine::breaks;
-use engine::check::OF_WINDOWS;
 use engine::leave::Leave;
 use platform::{Stamp, long};
 use std::collections::{BTreeMap, HashSet};
@@ -16,8 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-pub const NOT_THERE: [i32; 2] = [2, 3];
 
 /// How far it is, for whoever wants to show it.
 #[derive(Default)]
@@ -34,7 +31,7 @@ pub struct Show {
 pub struct Ground {
     pub share: Share,
     pub root: PathBuf,
-    /// The same as Windows calls it, without short names and other ways to it.
+    /// The same as the system calls it, without short names and other ways to it.
     pub real: PathBuf,
     /// This computer, in the versions of the files.
     pub me: u64,
@@ -84,12 +81,15 @@ struct Seen {
     list: Vec<u8>,
 }
 
+const ODD_NAME: &str = "Its name does not work on every computer.";
+const TWO_NAMES: &str = "There are two of this name here, written in different ways. Other computers know only one.";
+
 fn seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 pub fn is_not_there(e: &io::Error) -> bool {
-    e.raw_os_error().is_some_and(|c| NOT_THERE.contains(&c))
+    e.raw_os_error().is_some_and(|c| platform::NOT_THERE.contains(&c))
 }
 
 fn number(key: &str) -> u64 {
@@ -131,7 +131,7 @@ impl Ground {
     }
 
     fn leaves_out(&self, path: &str) -> bool {
-        self.leave.takes(&self.root.join(path))
+        self.leave.takes(&names::at(&self.root, path))
     }
 
     /// Everything in the folder.
@@ -170,31 +170,45 @@ impl Ground {
                 }
                 Ok(meta) => {
                     // An event tells the name as it was used. What counts is how it is written on the drive.
-                    let path = self.written(path, &full);
+                    let path = self.spelled(self.written(path, &full))?;
                     if !names::is_sound(&path) || self.is_left_out(&path) {
                         continue;
                     }
                     if meta.is_dir() {
                         let new = self.index.row(self.share.n, &names::key(&path))?;
-                        if new.is_none_or(|r| r.item.gone || !r.item.folder) {
+                        // One whose name is written in a new way takes along everything that is in it.
+                        if new.is_none_or(|r| r.item.gone || !r.item.folder || r.item.path != path) {
                             self.walk(path, &mut walk, &mut out)?;
                         }
                     } else {
                         self.parents(&path)?;
-                        self.one(path, platform::stamp(&meta), &mut walk)?;
+                        let row = self.index.row(self.share.n, &names::key(&path))?;
+                        if row.is_some_and(|r| r.item.folder && !r.item.gone) {
+                            // It was a folder. Not every system says one by one what went with it.
+                            gone.push(path.clone());
+                        }
+                        self.one(path, platform::stamp(&meta), &mut walk, &mut out)?;
                     }
                 }
-                Err(e) if is_not_there(&e) => gone.push(path),
+                Err(e) if is_not_there(&e) => gone.push(path.clone()),
                 Err(e) => drop(out.missed.insert(path.clone(), e.to_string())),
             }
         }
         self.read_all(std::mem::take(&mut walk.fresh), &mut out)?;
         for path in gone {
-            for inside in self.index.paths(self.share.n, Some(&names::key(path)))? {
+            for inside in self.index.paths(self.share.n, Some(&names::key(&path)))? {
                 self.is_gone(&inside)?;
             }
-            self.is_gone(path)?;
+            self.is_gone(&path)?;
         }
+        Ok(out)
+    }
+
+    /// Everything in one folder, after its name was written in a new way.
+    pub fn look_inside(&self, path: &str) -> Result<Outcome, End> {
+        let (mut out, mut walk) = (Outcome::default(), Walk::default());
+        self.walk(path.into(), &mut walk, &mut out)?;
+        self.read_all(std::mem::take(&mut walk.fresh), &mut out)?;
         Ok(out)
     }
 
@@ -216,15 +230,47 @@ impl Ground {
     fn is_left_out(&self, path: &str) -> bool {
         let mut ends = path.match_indices('\\').map(|(at, _)| at).chain([path.len()]);
         let first = path.split('\\').next().unwrap_or_default().to_lowercase();
-        (self.root.parent().is_none() && OF_WINDOWS.contains(&first.as_str()))
-            || ends.any(|at| self.leaves_out(&path[..at]))
+        self.is_of_the_system(&first) || ends.any(|at| self.leaves_out(&path[..at]))
+    }
+
+    /// Something at the top of a drive that the system keeps there for itself.
+    fn is_of_the_system(&self, name: &str) -> bool {
+        self.share.place.rest.as_os_str().is_empty() && platform::OF_THE_SYSTEM.contains(&name)
     }
 
     /// How a path is really written: events tell it as it was used, sometimes with short names.
     fn written(&self, path: &str, full: &Path) -> String {
         let real = platform::true_path(full).ok();
-        let below = real.as_deref().and_then(|p| p.strip_prefix(&self.real).ok()).and_then(Path::to_str);
-        below.filter(|p| !p.is_empty()).unwrap_or(path).into()
+        let below = real.as_deref().and_then(|p| p.strip_prefix(&self.real).ok()).and_then(platform::told);
+        below.filter(|p| !p.is_empty()).unwrap_or_else(|| path.into())
+    }
+
+    /// For the Mac it is the same name whether an ä is one letter or two, so there it is told as it is known already. For
+    /// Windows a second way to write it would be a second name.
+    fn spelled(&self, path: String) -> Result<String, End> {
+        if cfg!(target_os = "macos") { self.as_known(&path) } else { Ok(path) }
+    }
+
+    /// The same path with every name in it written as it is known here.
+    fn as_known(&self, path: &str) -> Result<String, End> {
+        if path.is_ascii() {
+            return Ok(path.into());
+        }
+        let mut out = String::with_capacity(path.len());
+        for name in path.split('\\') {
+            let start = if out.is_empty() { 0 } else { out.len() + 1 };
+            out += if start == 0 { "" } else { "\\" };
+            out += name;
+            if name.is_ascii() {
+                continue;
+            }
+            let known = self.index.row(self.share.n, &names::key(&out))?.filter(|r| !r.item.gone);
+            let known = known.and_then(|r| r.item.path.rsplit('\\').next().map(String::from));
+            if let Some(known) = known.filter(|k| platform::composed(k) == platform::composed(name)) {
+                out.replace_range(start.., &known);
+            }
+        }
+        Ok(out)
     }
 
     /// The folders on the way to something are there as well.
@@ -242,8 +288,8 @@ impl Ground {
             if self.stopped() {
                 return Err(End::Stopped);
             }
-            let list =
-                std::fs::read_dir(long(&self.root.join(&folder))).and_then(Iterator::collect::<io::Result<Vec<_>>>);
+            let list = std::fs::read_dir(long(&names::at(&self.root, &folder)))
+                .and_then(Iterator::collect::<io::Result<Vec<_>>>);
             let list = match list {
                 Ok(list) => list,
                 Err(e) => {
@@ -262,14 +308,18 @@ impl Ground {
                     out.missed.insert(folder.clone(), "a name in it cannot be read".into());
                     continue;
                 };
-                if name.eq_ignore_ascii_case(OURS)
-                    || (folder.is_empty()
-                        && self.root.parent().is_none()
-                        && OF_WINDOWS.contains(&&*name.to_lowercase()))
+                if name.eq_ignore_ascii_case(OURS) || (folder.is_empty() && self.is_of_the_system(&name.to_lowercase()))
                 {
                     continue;
                 }
-                let path = if folder.is_empty() { name.to_string() } else { format!("{folder}\\{name}") };
+                let in_folder = |name: &str| {
+                    if folder.is_empty() { name.to_string() } else { format!("{folder}\\{name}") }
+                };
+                let Some(told) = platform::told(Path::new(name)) else {
+                    out.missed.insert(in_folder(name), ODD_NAME.into());
+                    continue;
+                };
+                let path = self.spelled(in_folder(&told))?;
                 if self.leaves_out(&path) {
                     continue;
                 }
@@ -283,7 +333,7 @@ impl Ground {
                     continue;
                 }
                 if !names::is_sound(&path) {
-                    out.missed.insert(path, "Its name does not work on every computer.".into());
+                    out.missed.insert(path, ODD_NAME.into());
                     continue;
                 }
                 if meta.is_dir() {
@@ -291,7 +341,7 @@ impl Ground {
                     folders.push(path);
                 } else {
                     shared = true;
-                    self.one(path, stamp, walk)?;
+                    self.one(path, stamp, walk, out)?;
                 }
             }
             if !folder.is_empty() {
@@ -309,15 +359,26 @@ impl Ground {
         Ok(self.index.row(self.share.n, &names::key(path))?.is_some_and(|r| r.item.gone && r.own))
     }
 
-    fn one(&self, path: String, stamp: Stamp, walk: &mut Walk) -> Result<(), End> {
+    fn one(&self, path: String, stamp: Stamp, walk: &mut Walk, out: &mut Outcome) -> Result<(), End> {
         let key = names::key(&path);
         self.show.files.fetch_add(1, Ordering::Relaxed);
         walk.seen.insert(number(&key));
-        if !self.index.row(self.share.n, &key)?.is_some_and(|r| is_as_known(&r, &path, &stamp)) {
+        let row = self.index.row(self.share.n, &key)?;
+        if !row.as_ref().is_some_and(|r| is_as_known(r, &path, &stamp)) {
+            if row.is_some_and(|r| !r.item.gone && r.item.path != path && self.are_two(&r.item.path, &path)) {
+                out.missed.insert(path, TWO_NAMES.into());
+                return Ok(());
+            }
             self.show.to_read.fetch_add(stamp.size, Ordering::Relaxed);
             walk.fresh.push(Fresh { path, stamp });
         }
         Ok(())
+    }
+
+    /// Some drives tell names apart that are one name for others: an ä as one letter or as two, or small and large letters.
+    fn are_two(&self, a: &str, b: &str) -> bool {
+        let key = |p: &str| platform::key_of(&names::at(&self.root, p)).ok();
+        key(a).is_some_and(|a| key(b).is_some_and(|b| a != b))
     }
 
     fn folder(&self, path: &str) -> Result<(), End> {
@@ -335,7 +396,7 @@ impl Ground {
         if known(&row) {
             return Ok(());
         }
-        let Ok(stamp) = platform::look(&self.root.join(path)) else { return Ok(()) };
+        let Ok(stamp) = platform::look(&names::at(&self.root, path)) else { return Ok(()) };
         let item = Item {
             path: path.into(),
             folder: true,
@@ -376,9 +437,13 @@ impl Ground {
         let _hand = locked(&self.hand);
         let row = self.index.row(self.share.n, &names::key(path))?;
         let Some(row) = row.filter(|r| !r.item.gone) else { return Ok(()) };
-        match platform::look(&self.root.join(path)) {
-            Err(e) if is_not_there(&e) => {}
-            _ => return Ok(()),
+        // Not under the name that was heard: it can have got another way to write it.
+        // The same goes for the folders that it is in.
+        for path in [&row.item.path, &self.as_known(&row.item.path)?] {
+            match platform::look(&names::at(&self.root, path)) {
+                Err(e) if is_not_there(&e) => {}
+                _ => return Ok(()),
+            }
         }
         // A drive that was pulled out has no files either.
         if !self.is_there() {
@@ -408,7 +473,7 @@ impl Ground {
                 s.spawn(|| {
                     while locked(&trouble).is_ok() && !self.stopped() {
                         let Some(Fresh { path, stamp }) = locked(&queue).next() else { return };
-                        let full = self.root.join(&path);
+                        let full = names::at(&self.root, &path);
                         match sum(&full, stamp.size, &self.stop, &self.show.read) {
                             Ok((sum, list)) => {
                                 let mut seen = locked(&seen);
@@ -442,7 +507,7 @@ impl Ground {
         let _hand = locked(&self.hand);
         let mut rows = Vec::new();
         for Seen { path, stamp, sum, list } in some {
-            let now = platform::look(&self.root.join(&path));
+            let now = platform::look(&names::at(&self.root, &path));
             if !now.is_ok_and(|n| n.size == stamp.size && n.modified == stamp.modified) {
                 out.later.push(path);
                 continue;

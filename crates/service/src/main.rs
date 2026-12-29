@@ -3,7 +3,9 @@
 //! It has no window. It stays as long as somebody is connected or something is left to do, and ends by itself otherwise.
 #![windows_subsystem = "windows"]
 
-use engine::{Engine, Happened};
+mod jobs;
+
+use jobs::Jobs;
 use link::{Home, Server};
 use serde_json::Value;
 use std::sync::Arc;
@@ -20,6 +22,7 @@ fn main() {
         Err(e) => return eprintln!("{e}"),
     };
     let _ = std::fs::create_dir_all(&home.data);
+    let _ = platform::only_mine(&home.data);
     let _ = platform::errors_to(&home.data.join("service.log"));
     if let Err(e) = run(&home) {
         eprintln!("{e}");
@@ -32,22 +35,8 @@ fn run(home: &Home) -> Result<(), String> {
     runtime.block_on(async {
         // Whoever has the door is the only service. A second one that starts at the same moment ends here.
         let Ok(server) = Server::new(home).inspect_err(|e| eprintln!("{}: {e}", home.door)) else { return Ok(()) };
-        let engine = Engine::open(&home.data)?;
         let (events, _) = broadcast::channel::<Arc<str>>(1024);
-        let (heard, tell) = (engine.listen(), events.clone());
-        std::thread::spawn(move || {
-            for event in heard {
-                let last = matches!(event, Happened::End);
-                if tell.receiver_count() > 0
-                    && let Ok(line) = serde_json::to_string(&event)
-                {
-                    let _ = tell.send(line.into());
-                }
-                if last {
-                    return;
-                }
-            }
-        });
+        let jobs = Jobs::open(&home.data, events.clone())?;
         // Without it everything else goes on, and whoever asks for it hears why it is not there.
         let listen = std::env::var("KAERU_LISTEN").ok().and_then(|at| at.parse().ok());
         let setup = sync::Setup { data: home.data.clone(), listen, computer: platform::computer() };
@@ -63,9 +52,9 @@ fn run(home: &Home) -> Result<(), String> {
             });
         }
         let (clients, quit) = (server.clients(), Arc::new(Notify::new()));
-        let (asks, ends, folders) = (engine.clone(), quit.clone(), hub.clone());
+        let (asks, ends, folders) = (jobs.clone(), quit.clone(), hub.clone());
         // Backups that come by themselves, and folders that are kept the same, need somebody who is there.
-        let stays = || engine.has_timetable() || hub.as_ref().as_ref().is_ok_and(sync::Hub::is_on);
+        let stays = || jobs.has_timetable() || hub.as_ref().as_ref().is_ok_and(sync::Hub::is_on);
         let call = move |what: &str, args: &Value| match what {
             "quit" => {
                 // Every job notes how far it is. Then the answer is written, and then nobody is here any more.
@@ -88,7 +77,7 @@ fn run(home: &Home) -> Result<(), String> {
                 }
                 tokio::select! {
                     () = changed => {}
-                    () = tokio::time::sleep(ALONE) => if clients.count.load(Ordering::SeqCst) == 0 && engine.is_idle() && !stays() { return },
+                    () = tokio::time::sleep(ALONE) => if clients.count.load(Ordering::SeqCst) == 0 && jobs.is_idle() && !stays() { return },
                 }
             }
         };
@@ -100,7 +89,7 @@ fn run(home: &Home) -> Result<(), String> {
         if let Ok(hub) = &*hub {
             hub.close();
         }
-        engine.close();
+        jobs.close();
         Ok(())
     })
 }

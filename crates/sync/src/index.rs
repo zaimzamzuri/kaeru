@@ -5,7 +5,7 @@ use crate::names;
 use crate::versions::Versions;
 use crate::words::{Item, Way};
 use crate::{from_hex, hex, locked};
-use engine::model::Place;
+use engine::place::Place;
 use rusqlite::{Connection, OptionalExtension, Row as Line, params};
 use std::path::Path;
 use std::sync::Mutex;
@@ -189,7 +189,8 @@ impl Index {
             let db = Connection::open(file)?;
             db.busy_timeout(std::time::Duration::from_secs(20))?;
             db.execute_batch(
-                "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-32000;",
+                "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-32000;
+                 PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;",
             )?;
             db.set_prepared_statement_cache_capacity(64);
             Ok(db)

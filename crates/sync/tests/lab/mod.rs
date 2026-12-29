@@ -40,7 +40,7 @@ impl Pc {
         self.dir.join("files")
     }
     pub fn at(&self, path: &str) -> PathBuf {
-        self.files().join(path)
+        sync::names::at(&self.files(), &path.replace('/', "\\"))
     }
     pub fn write(&self, path: &str, data: impl AsRef<[u8]>) {
         let at = self.at(path);
@@ -153,16 +153,17 @@ impl Pc {
     }
 }
 
+/// The names as everybody writes them, whatever this drive says.
 fn tree(at: &Path, below: &str, out: &mut BTreeMap<String, String>) {
-    for entry in std::fs::read_dir(at.join(below)).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for entry in std::fs::read_dir(at).into_iter().flatten().flatten() {
+        let name = platform::composed(&entry.file_name().to_string_lossy()).into_owned();
         if name == ".kaeru" {
             continue;
         }
         let path = if below.is_empty() { name } else { format!("{below}\\{name}") };
         if entry.path().is_dir() {
             out.insert(path.clone(), "/".into());
-            tree(at, &path, out);
+            tree(&entry.path(), &path, out);
         } else {
             let data = std::fs::read(entry.path()).unwrap_or_default();
             let text = if data.len() < 100 { String::from_utf8_lossy(&data).into_owned() } else { sum(&data) };

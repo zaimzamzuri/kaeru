@@ -10,7 +10,11 @@ publish.workspace = true
 lab = ["windows-sys/Win32_System_StationsAndDesktops"]
 
 [dependencies]
+icu_normalizer.workspace = true
 serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true

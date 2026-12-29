@@ -17,8 +17,5 @@ serde_json.workspace = true
 sync.workspace = true
 tokio.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true
-
 [lints]
 workspace = true

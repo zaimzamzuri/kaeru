@@ -28,7 +28,12 @@ fn is_name(name: &str) -> bool {
 
 /// By this two names are the same file.
 pub fn key(path: &str) -> String {
-    path.to_lowercase()
+    platform::composed(path).to_lowercase()
+}
+
+/// Where it lies here, for a path that is known to be sound.
+pub fn at(root: &Path, path: &str) -> PathBuf {
+    if path.is_empty() { root.into() } else { root.join(platform::from_told(path)) }
 }
 
 /// Where it lies here. An error if a folder on the way leads somewhere else.
@@ -107,6 +112,12 @@ fn which_paths_are_allowed() {
 }
 
 #[test]
+fn one_name_written_in_two_ways() {
+    assert_eq!(key("Ma\u{308}rz\\A.txt"), key("M\u{c4}RZ\\a.TXT"));
+    assert_ne!(key("Marz"), key("M\u{e4}rz"));
+}
+
+#[test]
 fn a_second_name() {
     let at = platform::Local { year: 2026, month: 12, day: 29, hour: 9, minute: 5, second: 7 };
     assert_eq!(second(r"a\b.tar.gz", "DESK/1", &at), r"a\b.tar (conflict 2026-12-29 09-05-07 on DESK1).gz");
@@ -121,10 +132,16 @@ fn a_link_does_not_lead_out() {
     let (root, out) = (dir.path().join("root"), dir.path().join("out"));
     std::fs::create_dir_all(root.join("real")).unwrap();
     std::fs::create_dir(&out).unwrap();
-    assert_eq!(below(&root, r"real\a.txt").unwrap(), root.join(r"real\a.txt"));
+    assert_eq!(below(&root, r"real\a.txt").unwrap(), root.join("real").join("a.txt"));
     // A junction needs no rights, unlike a symbolic link.
-    let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(root.join("way")).arg(&out).output();
-    assert!(made.unwrap().status.success());
+    #[cfg(windows)]
+    {
+        let made =
+            std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(root.join("way")).arg(&out).output();
+        assert!(made.unwrap().status.success());
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&out, root.join("way")).unwrap();
     assert!(below(&root, r"way\a.txt").is_err());
     assert!(below(&root, r"..\out\a.txt").is_err());
 }

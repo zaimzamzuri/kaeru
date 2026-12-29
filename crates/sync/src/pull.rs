@@ -1,6 +1,6 @@
 //! Makes this computer's folder like that of the others: fetches files, makes folders, and moves away what was removed.
 //!
-//! Nothing is ever overwritten or deleted. What has to go is moved into `.kaeru\old`, with the date of that day.
+//! Nothing is ever overwritten or deleted. What has to go is moved into `.kaeru/old`, with the date of that day.
 
 use crate::index::{Index, Row, block_size, sum_of};
 use crate::names::{self, OURS};
@@ -32,9 +32,8 @@ const AHEAD: usize = 4;
 const SPARE: u64 = 200 << 20;
 const PATIENCE: Duration = Duration::from_secs(90);
 
-const IN_USE: [i32; 2] = [32, 33];
-const NO_ROOM: [i32; 2] = [112, 39];
-const NOT_EMPTY: i32 = 145;
+/// What Explorer and the Finder leave in a folder for themselves, in small letters.
+const LOOKS: [&str; 2] = ["thumbs.db", ".ds_store"];
 
 /// Why a file is not here yet.
 #[derive(Debug)]
@@ -59,8 +58,8 @@ fn in_use() -> Why {
 impl From<io::Error> for Why {
     fn from(e: io::Error) -> Why {
         match e.raw_os_error() {
-            Some(c) if IN_USE.contains(&c) => in_use(),
-            Some(c) if NO_ROOM.contains(&c) => Why::NoRoom,
+            Some(c) if platform::IN_USE.contains(&c) => in_use(),
+            Some(c) if platform::NO_ROOM.contains(&c) => Why::NoRoom,
             _ => Why::Trouble(e.to_string()),
         }
     }
@@ -336,24 +335,31 @@ impl Puller {
     /// Only what is known of it changes.
     fn adopt(&self, key: &str) -> Result<(), Why> {
         let g = &*self.ground;
-        let _hand = locked(&g.hand);
+        let hand = locked(&g.hand);
         let (row, step) = self.step(key)?;
         let item = match step {
             Some(Step::Adopt(item)) => item,
             Some(_) => return Err(Why::Again),
             None => return Ok(()),
         };
-        let mut disk = 0;
+        let (mut disk, mut inside) = (0, None);
         if let Some(row) = row.filter(|r| !r.item.gone) {
-            let path = names::below(&g.root, &row.item.path)?;
+            let new = names::below(&g.root, &item.path)?;
+            let mut path = names::below(&g.root, &row.item.path)?;
+            if path != new && platform::look(&path).is_err_and(|e| is_not_there(&e)) {
+                // The folder that it is in is written in the new way already.
+                path = new.clone();
+            }
             let stamp = platform::look(&path).map_err(|_| Why::Look(row.item.path.clone()))?;
             if !row.item.folder && !is_as_known(&row, &row.item.path, &stamp) {
                 return Err(Why::Look(row.item.path));
             }
-            let (new, mut now) = (names::below(&g.root, &item.path)?, stamp);
-            if item.path != row.item.path {
+            let mut now = stamp;
+            if path != new {
+                self.folders_to(&item.path)?;
                 platform::publish(&path, &new, false)?;
             }
+            inside = (item.folder && row.item.path != item.path).then(|| item.path.clone());
             if !item.folder && item.modified != row.item.modified {
                 platform::set_folder_times(&new, &Stamp { modified: item.modified, ..stamp })?;
                 now = platform::look(&new)?;
@@ -361,7 +367,12 @@ impl Puller {
             disk = now.modified;
         }
         self.index().put(self.share(), &[Row { item, disk, own: false }])?;
+        drop(hand);
         (g.news)();
+        if let Some(folder) = inside {
+            // What does not work now is found when everything is looked at the next time.
+            let _ = g.look_inside(&folder);
+        }
         Ok(())
     }
 
@@ -378,7 +389,7 @@ impl Puller {
             match std::fs::symlink_metadata(long(&path)) {
                 Ok(meta) if meta.is_dir() && !platform::is_link(&meta) => {}
                 Ok(_) => second = self.away_with(&item.path, &path, row.as_ref(), keep)?,
-                Err(e) if is_not_there(&e) => {}
+                Err(e) if is_not_there(&e) => self.no_other_way(&item.path)?,
                 Err(e) => return Err(e.into()),
             }
             self.folders_to(&item.path)?;
@@ -401,7 +412,7 @@ impl Puller {
             self.to_old(name, path)?;
             return Ok(None);
         }
-        let second = names::second(name, &g.computer, &platform::local(engine::store::now()));
+        let second = names::second(name, &g.computer, &platform::local(platform::now()));
         platform::publish(path, &names::below(&g.root, &second)?, false)?;
         Ok(Some(second))
     }
@@ -414,13 +425,38 @@ impl Puller {
         Ok(())
     }
 
+    /// For Windows an ä that is one letter and an ä that is two are different names. What is there in the other way gets the
+    /// new one first, otherwise there would be two of it.
+    fn no_other_way(&self, name: &str) -> Result<(), Why> {
+        if !cfg!(windows) || name.is_ascii() {
+            return Ok(());
+        }
+        let is_there = |p: &str| {
+            std::fs::symlink_metadata(long(&names::at(&self.ground.root, p))).is_ok_and(|m| !platform::is_link(&m))
+        };
+        let (folder, last) = name.rsplit_once('\\').map_or(("", name), |(f, n)| (f, n));
+        for other in [platform::composed(last), platform::decomposed(last)] {
+            let other = if folder.is_empty() { other.into_owned() } else { format!("{folder}\\{other}") };
+            if other == name || !is_there(&other) || is_there(name) {
+                continue;
+            }
+            let known = self.index().row(self.share(), &names::key(name))?;
+            let known = known.is_some_and(|r| !r.item.gone && r.item.path == other);
+            return Err(if known { Why::Again } else { Why::Look(other) });
+        }
+        Ok(())
+    }
+
     /// The folders on the way to something. A file that has the name of one of them has to be looked at first.
     fn folders_to(&self, name: &str) -> Result<(), Why> {
         let root = &self.ground.root;
         let Some((folder, _)) = name.rsplit_once('\\') else { return Ok(()) };
-        let Err(e) = std::fs::create_dir_all(long(&root.join(folder))) else { return Ok(()) };
         for (at, _) in name.match_indices('\\') {
-            if std::fs::symlink_metadata(long(&root.join(&name[..at]))).is_ok_and(|m| !m.is_dir()) {
+            self.no_other_way(&name[..at])?;
+        }
+        let Err(e) = std::fs::create_dir_all(long(&names::at(root, folder))) else { return Ok(()) };
+        for (at, _) in name.match_indices('\\') {
+            if std::fs::symlink_metadata(long(&names::at(root, &name[..at]))).is_ok_and(|m| !m.is_dir()) {
                 return Err(Why::Look(name[..at].into()));
             }
         }
@@ -443,16 +479,16 @@ impl Puller {
 
     /// The place among the old versions for something that goes.
     fn old_place(&self, name: &str) -> io::Result<PathBuf> {
-        let at = platform::local(engine::store::now());
+        let at = platform::local(platform::now());
         let date = format!("{:04}-{:02}-{:02} {:02}-{:02}", at.year, at.month, at.day, at.hour, at.minute);
         let old = self.ground.root.join(OURS).join("old");
-        let mut place = old.join(&date).join(name);
+        let mut place = names::at(&old.join(&date), name);
         for n in 2.. {
             match std::fs::create_dir_all(long(place.parent().unwrap_or(&old))) {
                 Ok(()) => break,
                 // In the same minute a file went there that has the name of a folder of this one.
                 Err(e) if n > 20 => return Err(e),
-                Err(_) => place = old.join(format!("{date} ({n})")).join(name),
+                Err(_) => place = names::at(&old.join(format!("{date} ({n})")), name),
             }
         }
         let file = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -468,6 +504,27 @@ impl Puller {
 
     fn to_old(&self, name: &str, path: &Path) -> io::Result<()> {
         platform::publish(path, &self.old_place(name)?, false)
+    }
+
+    /// Removes an empty folder. False: something is in it. What Explorer or the Finder has put there for itself does not count
+    /// and goes to the old versions.
+    fn remove_folder(&self, name: &str, path: &Path) -> Result<bool, Why> {
+        let remove = || match std::fs::remove_dir(long(path)) {
+            Err(e) if e.raw_os_error().is_some_and(|c| platform::NOT_EMPTY.contains(&c)) => Ok(false),
+            done => done.map(|()| true),
+        };
+        if remove()? {
+            return Ok(true);
+        }
+        let left = std::fs::read_dir(long(path))?.collect::<io::Result<Vec<_>>>()?;
+        let left: Vec<String> = left.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        if !left.iter().all(|n| LOOKS.contains(&&*n.to_lowercase())) {
+            return Ok(false);
+        }
+        for one in left {
+            self.to_old(&format!("{name}\\{one}"), &path.join(one))?;
+        }
+        Ok(remove()?)
     }
 
     /// What was removed somewhere else goes here as well.
@@ -487,11 +544,7 @@ impl Puller {
                 if !self.index().paths(self.share(), Some(key))?.is_empty() {
                     return self.folder_stays(key, row, item);
                 }
-                match std::fs::remove_dir(long(&path)) {
-                    Err(e) if e.raw_os_error() == Some(NOT_EMPTY) => own = true,
-                    Err(e) => return Err(e.into()),
-                    Ok(()) => {}
-                }
+                own = !self.remove_folder(&row.item.path, &path)?;
             }
             Ok(_) => {
                 // It was only moved, and its content is still needed under the new name.
@@ -525,7 +578,7 @@ impl Puller {
             return Err(Why::Again);
         }
         row.item.versions.join(&item.versions);
-        row.item.versions.change(self.ground.me, (engine::store::now() / 1000) as u64);
+        row.item.versions.change(self.ground.me, (platform::now() / 1000) as u64);
         self.index().put(self.share(), &[row])?;
         (self.ground.news)();
         Ok(())
@@ -533,10 +586,16 @@ impl Puller {
 
     /// Fetches a file and puts it in its place.
     fn bring(&self, key: &str) -> Result<(), Why> {
-        let (_, step) = self.step(key)?;
+        let (row, step) = self.step(key)?;
         let Some((item, _)) = wanted(step)? else { return Ok(()) };
         if item.gone || item.folder {
             return Err(Why::Again);
+        }
+        // What lies here and is not known yet may be the same already. Then nothing has to come over the network.
+        let there = std::fs::symlink_metadata(long(&names::below(&self.ground.root, &item.path)?));
+        if there.is_ok_and(|m| m.is_file() && !row.is_some_and(|r| is_as_known(&r, &r.item.path, &platform::stamp(&m))))
+        {
+            return Err(Why::Look(item.path));
         }
         *locked(&self.now) = item.path.clone();
         if self.move_here(key, &item)? {
@@ -606,6 +665,9 @@ impl Puller {
             let path = names::below(&g.root, &now.path)?;
             // Most files are new, their folder is there, and nothing has their name. Everything else is looked at closely.
             let new = !keep && row.as_ref().is_none_or(|r| r.item.gone);
+            if new {
+                self.no_other_way(&now.path)?;
+            }
             second = if new && platform::publish(part, &path, false).is_ok() {
                 None
             } else {
@@ -631,9 +693,16 @@ impl Puller {
         let meta = match std::fs::symlink_metadata(long(path)) {
             Ok(meta) => meta,
             Err(e) if is_not_there(&e) => {
-                // It was removed here a moment ago, and that is not known yet.
-                if row.is_some_and(|r| !r.item.gone) {
-                    return Err(Why::Look(item.path.clone()));
+                if let Some(row) = row.filter(|r| !r.item.gone) {
+                    let before = names::below(&self.ground.root, &row.item.path)?;
+                    if before == path || !platform::look(&before).is_ok_and(|s| is_as_known(&row, &row.item.path, &s)) {
+                        // It was removed here a moment ago, and that is not known yet.
+                        return Err(Why::Look(item.path.clone()));
+                    }
+                    // Here it is written in another way, and for this drive that is another name.
+                    let second = self.away_with(&row.item.path, &before, Some(&row), keep)?;
+                    platform::publish(part, path, false)?;
+                    return Ok(second);
                 }
                 return Ok(platform::publish(part, path, false).map(|()| None)?);
             }
@@ -643,11 +712,10 @@ impl Puller {
             if !row.is_some_and(|r| r.item.folder && !r.item.gone) {
                 return Err(Why::Look(item.path.clone()));
             }
-            return match std::fs::remove_dir(long(path)) {
-                Err(e) if e.raw_os_error() == Some(NOT_EMPTY) => Err(Why::Again),
-                Err(e) => Err(e.into()),
-                Ok(()) => Ok(platform::publish(part, path, false).map(|()| None)?),
-            };
+            if !self.remove_folder(&item.path, path)? {
+                return Err(Why::Again);
+            }
+            return Ok(platform::publish(part, path, false).map(|()| None)?);
         }
         let stamp = platform::stamp(&meta);
         let Some(row) = row.filter(|r| is_as_known(r, &r.item.path, &stamp)) else {
@@ -805,7 +873,7 @@ impl Puller {
             return Err(Why::Trouble("The other computer has sent something that cannot be right.".into()));
         }
         platform::finish(&file, &stamp_of(item))?;
-        file.sync_all()?;
+        platform::settle(&file)?;
         Ok(part)
     }
 
@@ -925,7 +993,7 @@ fn stamp_of(item: &Item) -> Stamp {
 /// Removes old versions that were kept long enough, and parts that nobody asked for in a month.
 pub fn tidy_up(ground: &Ground) -> Result<(), End> {
     let ours = ground.root.join(OURS);
-    let today = platform::local(engine::store::now()).days();
+    let today = platform::local(platform::now()).days();
     let list = |of: &str| std::fs::read_dir(long(&ours.join(of))).into_iter().flatten().flatten();
     if ground.share.days > 0 {
         for entry in list("old") {
@@ -979,7 +1047,7 @@ fn old_versions_go_after_a_while() {
     crate::scan::set_mark(&root, "id").unwrap();
     let old = root.join(OURS).join("old");
     let day = |back: i64| {
-        let at = platform::local(engine::store::now() - back * 86_400_000);
+        let at = platform::local(platform::now() - back * 86_400_000);
         format!("{:04}-{:02}-{:02} {:02}-{:02}", at.year, at.month, at.day, at.hour, at.minute)
     };
     let names = [day(1), day(29), day(32), format!("{} (2)", day(40)), "my own".into(), "2020-13-45 10-10".into()];
@@ -995,7 +1063,7 @@ fn old_versions_go_after_a_while() {
             n: 1,
             id: "id".into(),
             label: String::new(),
-            place: engine::model::Place::of(&root).unwrap(),
+            place: engine::place::Place::of(&root).unwrap(),
             way: Way::Both,
             leave_out: Vec::new(),
             days,

@@ -1,7 +1,8 @@
 //! `kaeru backup`: backups, their dates, and what comes out of them again.
 
+use crate::jobs::{follow, taken};
 use crate::show::{self, size, text, time};
-use crate::{Result, Trouble, Words, follow, taken, usage};
+use crate::{Result, Trouble, Words, usage};
 use link::Client;
 use serde_json::{Map, Value, json};
 use std::io::{IsTerminal, Write};

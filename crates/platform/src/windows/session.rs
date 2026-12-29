@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::io;
 use std::os::windows::io::{AsRawHandle, IntoRawHandle};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{
@@ -63,6 +63,37 @@ unsafe fn name_of(sid: *mut c_void) -> io::Result<String> {
         LocalFree(text.cast());
         Ok(out)
     }
+}
+
+/// Where Kaeru keeps its notes.
+pub fn data_folder() -> io::Result<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
+    Ok(Path::new(&local).join("Kaeru"))
+}
+
+/// Windows lets only this user into the folder of their programs' notes as it is.
+pub fn only_mine(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+fn folder(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty())
+}
+
+/// The system, its programs or everything of the user is in there. Nobody wants such a folder on another computer.
+pub fn holds_the_system(path: &Path) -> bool {
+    let windows = folder("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let whole = [folder("USERPROFILE"), folder("ProgramData")];
+    let programs = [Some(windows.clone()), folder("ProgramFiles"), folder("ProgramFiles(x86)")];
+    whole.iter().flatten().any(|p| super::is_within(p, path))
+        || super::is_within(&windows, path)
+        || programs.iter().flatten().any(|p| super::is_within(path, p))
+}
+
+/// The program that keeps this folder the same on several computers already, if one does.
+pub fn cloud(path: &Path) -> Option<String> {
+    let all = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"];
+    all.into_iter().filter_map(folder).any(|p| super::is_within(path, &p)).then(|| "OneDrive".into())
 }
 
 /// Whether the other end of a pipe was made by this user, by an administrator or by the system itself.

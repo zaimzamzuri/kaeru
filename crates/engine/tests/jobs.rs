@@ -1,4 +1,5 @@
 //! Everything that happens on an ordinary day: taken names, open files, drives that go and come, odd names.
+#![cfg(windows)]
 
 mod common;
 

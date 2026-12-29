@@ -1,4 +1,5 @@
 //! Checking files that are there already: sums, lists of sums, and two folders. Nothing is ever changed by it.
+#![cfg(windows)]
 
 mod common;
 

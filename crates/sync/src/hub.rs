@@ -13,10 +13,9 @@ use crate::tally::{Amount, Tally, tally};
 use crate::words::{Folder, Want, Way, Word};
 use crate::{PORT, Trouble, is_near, locked, tidy};
 use engine::leave::{Leave, usual};
-use engine::model::Place;
+use engine::place::Place;
 use engine::speed::Speed;
-use engine::store::now;
-use platform::{FolderWatch, long};
+use platform::{FolderWatch, long, now};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1588,35 +1587,32 @@ impl Inner {
         if !meta.is_dir() || platform::is_link(&meta) {
             return Err(format!("{} is not a folder.", path.display()));
         }
-        let env = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
-        let windows = env("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let whole =
-            [env("USERPROFILE"), env("ProgramData")].into_iter().flatten().any(|p| platform::is_within(&p, path));
-        let programs = [Some(windows.clone()), env("ProgramFiles"), env("ProgramFiles(x86)")];
-        if whole
-            || platform::is_within(&windows, path)
-            || programs.iter().flatten().any(|p| platform::is_within(path, p))
-        {
-            return Err("This folder holds Windows or its programs. Choose a folder with your own files.".into());
+        // The same place can be written in many ways, so they are compared as the system writes them.
+        let true_path = |p: &Path| platform::true_path(p).unwrap_or_else(|_| p.into());
+        let real = true_path(path);
+        if platform::holds_the_system(&real) {
+            return Err(format!(
+                "This folder holds {} or its programs. Choose a folder with your own files.",
+                platform::SYSTEM
+            ));
         }
-        if platform::is_within(&self.setup.data, path) || platform::is_within(path, &self.setup.data) {
+        let data = true_path(&self.setup.data);
+        if platform::is_within(&data, &real) || platform::is_within(&real, &data) {
             return Err("Kaeru keeps its own notes in there. Choose another folder.".into());
         }
         for share in self.index.shares()? {
-            let Some(there) = share.place.now().filter(|_| share.id != id) else { continue };
-            if platform::is_within(path, &there) || platform::is_within(&there, path) {
+            let Some(there) = share.place.now().filter(|_| share.id != id).map(|p| true_path(&p)) else { continue };
+            if platform::is_within(&real, &there) || platform::is_within(&there, &real) {
                 return Err(format!(
                     "\"{}\" is shared already, and one of the two would be inside the other.",
                     share.label
                 ));
             }
         }
-        let clouds = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"];
-        if !anyway && clouds.into_iter().filter_map(env).any(|p| platform::is_within(path, &p)) {
-            return Err(
-                "OneDrive keeps this folder the same already. Two programs that do this get in each other's way."
-                    .into(),
-            );
+        if let Some(other) = platform::cloud(&real).filter(|_| !anyway) {
+            return Err(format!(
+                "{other} keeps this folder the same already. Two programs that do this get in each other's way."
+            ));
         }
         let place = Place::of(path).map_err(|e| e.to_string())?;
         if place.volume.kind == platform::Kind::Network {

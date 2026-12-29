@@ -10,6 +10,23 @@ use std::time::Duration;
 
 type Events = tokio::sync::mpsc::UnboundedReceiver<Value>;
 
+/// A path below a folder, as people write it on this system.
+fn here(path: &str) -> String {
+    if cfg!(windows) { path.into() } else { path.replace('\\', "/") }
+}
+
+#[cfg(not(windows))]
+pub const ALONE_HELP: &str = r"Kaeru keeps folders the same on several computers, straight from one to the other.
+
+  kaeru sync                     how it is right now
+  kaeru sync help                everything about it: connecting computers, sharing folders, wishes
+  kaeru quit                     end the service in the background. It goes on the next time
+
+  --json                         answers for programs, one JSON value on each line
+
+Copying, backups and the window are only there on Windows so far.
+";
+
 pub const HELP: &str = r"Your computers talk straight to each other, sealed. There is no account and no server in between.
 
   kaeru sync                                     how it is right now
@@ -128,7 +145,11 @@ fn forecast(s: &Value) -> String {
         );
     }
     if number(&s["old"]) > 0 {
-        out += &format!("      {} here are replaced or removed. They are kept in .kaeru\\old.\n", files(&s["old"]));
+        out += &format!(
+            "      {} here are replaced or removed. They are kept in {}.\n",
+            files(&s["old"]),
+            here(r".kaeru\old")
+        );
     }
     out
 }
@@ -335,7 +356,7 @@ pub async fn run(client: &Client, events: &mut Events, words: &Words) -> Result<
         "problems" => {
             let all = client.call("share_problems", json!({ "id": share()?["id"] })).await?;
             let lines: Vec<_> =
-                list(&all).iter().map(|p| format!("  {}  {}", text(&p["path"]), text(&p["why"]))).collect();
+                list(&all).iter().map(|p| format!("  {}  {}", here(text(&p["path"])), text(&p["why"]))).collect();
             say(&all, if lines.is_empty() { "Everything works.".into() } else { lines.join("\n") });
         }
         "set" if rest.is_empty() => {

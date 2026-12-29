@@ -1,5 +1,6 @@
 //! Backups: what is in each date, what a crash leaves behind, and whether everything comes back. The rule: a date that is
 //! there is whole, whatever happened while it or the next one was made.
+#![cfg(windows)]
 
 mod common;
 

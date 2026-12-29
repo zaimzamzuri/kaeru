@@ -37,6 +37,35 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf, Prefix};
 
+/// How the system is called.
+pub const SYSTEM: &str = "Windows";
+/// What a system keeps for itself at the top of a drive, in small letters.
+pub const OF_THE_SYSTEM: [&str; 7] = [
+    "$recycle.bin",
+    "system volume information",
+    ".spotlight-v100",
+    ".trashes",
+    ".fseventsd",
+    ".temporaryitems",
+    ".documentrevisions-v100",
+];
+
+/// There is no file of this name, or no folder on the way to it.
+pub const NOT_THERE: &[i32] = &[2, 3];
+pub const IN_USE: &[i32] = &[32, 33];
+pub const NO_ROOM: &[i32] = &[112, 39];
+pub const NOT_EMPTY: &[i32] = &[145];
+
+/// Where something lies, from the way Kaeru writes it for all computers: `a\b`.
+pub fn from_told(path: &str) -> PathBuf {
+    path.into()
+}
+
+/// The way Kaeru writes a path below a folder for all computers. None: a name in it cannot be written that way.
+pub fn told(path: &Path) -> Option<String> {
+    path.to_str().map(String::from)
+}
+
 /// The form of a path that Windows takes as it is: longer than 260 letters, and with names it would otherwise change.
 pub fn long(path: &Path) -> PathBuf {
     let Some(Component::Prefix(prefix)) = path.components().next() else { return path.into() };

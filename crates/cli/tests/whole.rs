@@ -1,6 +1,7 @@
 //! The three parts together, as real programs: the command line asks, the service works, and it survives being killed.
 
 use serde_json::Value;
+use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -13,7 +14,7 @@ struct Place {
 fn service() -> PathBuf {
     let mut at = Path::new(env!("CARGO_BIN_EXE_kaeru-cli"));
     while let Some(up) = at.parent() {
-        let there = up.join("kaeru-service.exe");
+        let there = up.join(format!("kaeru-service{EXE_SUFFIX}"));
         if there.is_file() {
             return there;
         }
@@ -29,26 +30,28 @@ impl Place {
             std::fs::create_dir_all(dir.path().join(name)).unwrap();
         }
         // As it is put together for the user.
-        std::fs::copy(service(), dir.path().join("app/kaeru-service.exe")).unwrap();
-        std::fs::copy(env!("CARGO_BIN_EXE_kaeru-cli"), dir.path().join("app/bin/kaeru.exe")).unwrap();
+        std::fs::copy(service(), dir.path().join(format!("app/kaeru-service{EXE_SUFFIX}"))).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_kaeru-cli"), dir.path().join(format!("app/bin/kaeru{EXE_SUFFIX}"))).unwrap();
         Place { dir }
     }
     fn at(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
     fn command(&self, words: &[&str]) -> Command {
-        let mut command = Command::new(self.at("app/bin/kaeru.exe"));
+        let mut command = Command::new(self.at(&format!("app/bin/kaeru{EXE_SUFFIX}")));
         command.args(words).current_dir(self.dir.path()).env("KAERU_DATA", self.at("data"));
         command
     }
     fn kaeru(&self, words: &[&str]) -> Output {
         self.command(words).output().unwrap()
     }
+    #[cfg(windows)]
     fn lines(&self, words: &[&str]) -> Vec<Value> {
         let out = self.kaeru(words);
         let text = String::from_utf8_lossy(&out.stdout);
         text.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|_| panic!("{words:?}: {text}"))).collect()
     }
+    #[cfg(windows)]
     fn number_of_the_service(&self) -> Option<u32> {
         // By its path: there can be a real one beside this one.
         let ask = format!(
@@ -65,7 +68,7 @@ impl Drop for Place {
     fn drop(&mut self) {
         let _ = self.kaeru(&["quit"]);
         let began = Instant::now();
-        while std::fs::remove_file(self.at("app/kaeru-service.exe")).is_err()
+        while std::fs::remove_file(self.at(&format!("app/kaeru-service{EXE_SUFFIX}"))).is_err()
             && began.elapsed() < Duration::from_secs(10)
         {
             std::thread::sleep(Duration::from_millis(50));
@@ -73,6 +76,7 @@ impl Drop for Place {
     }
 }
 
+#[cfg(windows)]
 fn bytes(size: usize) -> Vec<u8> {
     let mut x = 88_172_645_463_325_252u64;
     (0..size / 8)
@@ -85,6 +89,7 @@ fn bytes(size: usize) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(windows)]
 #[test]
 fn a_copy_goes_on_after_the_service_was_killed() {
     let place = Place::new();
@@ -110,6 +115,7 @@ fn a_copy_goes_on_after_the_service_was_killed() {
     assert!(shown.contains("did not have to be copied again") && shown.contains("ended suddenly"), "{shown}");
 }
 
+#[cfg(windows)]
 #[test]
 fn who_uses_a_file() {
     let place = Place::new();
@@ -133,6 +139,7 @@ fn who_uses_a_file() {
     place.kaeru(&["quit"]);
 }
 
+#[cfg(windows)]
 #[test]
 fn sums_and_two_folders() {
     let place = Place::new();
@@ -173,6 +180,7 @@ fn sums_and_two_folders() {
     said(&["hash", "none"], 1);
 }
 
+#[cfg(windows)]
 #[test]
 fn what_it_says_and_how_it_ends() {
     let place = Place::new();
@@ -207,6 +215,7 @@ fn what_it_says_and_how_it_ends() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn a_backup_and_back_again() {
     let place = Place::new();
@@ -337,4 +346,19 @@ fn two_computers_by_command() {
     for place in [&a, &b] {
         kaeru(place, &["quit"]);
     }
+}
+
+/// What is not there yet says so, and does nothing.
+#[cfg(not(windows))]
+#[test]
+fn only_folders_in_step() {
+    let place = Place::new();
+    let said = |words: &[&str]| {
+        let out = place.kaeru(words);
+        (String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr)).into_owned()
+    };
+    assert!(said(&["help"]).contains("only there on Windows") && said(&["sync", "help"]).contains("kaeru sync pair"));
+    let out = place.kaeru(&["copy", "from", "to"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(said(&["backup"]).contains("does not know"), "{}", said(&["backup"]));
 }

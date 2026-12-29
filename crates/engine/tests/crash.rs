@@ -1,5 +1,6 @@
 //! Ends the program at the worst moments and looks at what is left. The rule: at every moment each file is whole in at
 //! least one place, no unfinished copy ever has a real name, and in the end everything is where it belongs.
+#![cfg(windows)]
 
 mod common;
 

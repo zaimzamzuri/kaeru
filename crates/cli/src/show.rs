@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-pub use engine::run::size;
+pub use engine::speed::size;
 
 pub fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
@@ -23,6 +23,11 @@ pub fn width() -> usize {
     #[allow(unsafe_code)]
     let known = unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &mut info) } != 0;
     if known { (info.srWindow.Right - info.srWindow.Left).max(20) as usize } else { 79 }
+}
+
+#[cfg(not(windows))]
+pub fn width() -> usize {
+    platform::columns().unwrap_or(79)
 }
 
 pub fn time(ms: i64) -> String {

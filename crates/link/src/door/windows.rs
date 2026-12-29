@@ -1,12 +1,9 @@
-//! The door itself: a named pipe that lets in nobody but this user, and nobody from another computer.
+//! A named pipe that lets in nobody but this user, and nobody from another computer.
 
+use crate::Home;
 use std::io;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
-
-pub trait Stream: AsyncRead + AsyncWrite + Send + 'static {}
-impl<T: AsyncRead + AsyncWrite + Send + 'static> Stream for T {}
 
 /// All ends of the pipe are taken: somebody else is just being let in.
 const BUSY: i32 = 231;
@@ -32,8 +29,8 @@ fn open(name: &str, only_me: &platform::OnlyMe, first: bool) -> io::Result<Named
 }
 
 impl Door {
-    pub fn new(name: &str) -> io::Result<Door> {
-        let (name, only_me) = (whole(name), platform::OnlyMe::new()?);
+    pub fn new(home: &Home) -> io::Result<Door> {
+        let (name, only_me) = (whole(&home.door), platform::OnlyMe::new()?);
         let free = open(&name, &only_me, true)?;
         Ok(Door { name, only_me, free })
     }
@@ -46,8 +43,8 @@ impl Door {
     }
 }
 
-pub async fn knock(name: &str) -> io::Result<NamedPipeClient> {
-    let name = whole(name);
+pub async fn knock(home: &Home) -> io::Result<NamedPipeClient> {
+    let name = whole(&home.door);
     let mut tries = 0;
     let pipe = loop {
         match ClientOptions::new().open(&name) {

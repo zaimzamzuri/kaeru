@@ -9,9 +9,9 @@ pub struct Leave {
     paths: Vec<String>,
 }
 
-/// What nobody misses: files that programs make for themselves while they run.
+/// What nobody misses: files that programs make for themselves while they run, and how the Finder shows a folder.
 pub fn usual() -> Vec<String> {
-    ["~$*", "*.tmp", "Thumbs.db"].map(String::from).into()
+    ["~$*", "*.tmp", "Thumbs.db", ".DS_Store"].map(String::from).into()
 }
 
 impl Leave {
@@ -19,10 +19,13 @@ impl Leave {
         let mut out = Leave::default();
         for one in list {
             let one = one.trim().replace('/', "\\").to_lowercase();
+            // A whole path begins with its drive on Windows, and with a slash elsewhere.
+            let whole = one.contains(':') || (!cfg!(windows) && one.starts_with('\\'));
             let one = one.trim_matches('\\');
             match one {
                 "" => {}
-                _ if one.contains(':') => out.paths.push(one.into()),
+                _ if whole && one.contains(':') => out.paths.push(one.into()),
+                _ if whole => out.paths.push(format!("\\{one}")),
                 // A part of a path: wherever it is found.
                 _ if one.contains('\\') => out.paths.push(format!("*\\{one}")),
                 _ => out.names.push(one.into()),
@@ -36,7 +39,7 @@ impl Leave {
         if self.names.is_empty() && self.paths.is_empty() {
             return false;
         }
-        let whole = path.to_string_lossy().to_lowercase();
+        let whole = platform::composed(&path.to_string_lossy()).replace('/', "\\").to_lowercase();
         let name = whole.rsplit('\\').next().unwrap_or(&whole);
         self.names.iter().any(|p| like(name, p)) || self.paths.iter().any(|p| like(&whole, p))
     }
@@ -92,5 +95,17 @@ mod tests {
             assert_eq!(leave.takes(Path::new(path)), out, "{path}");
         }
         assert!(!Leave::new(&[]).takes(Path::new(r"C:\x")));
+        if !cfg!(windows) {
+            let leave = Leave::new(&["/Users/me/big", "node_modules", "work/build"].map(String::from));
+            for (path, out) in [
+                ("/Users/me/Big", true),
+                ("/old/Users/me/big", false),
+                ("/x/node_modules", true),
+                ("/x/work/build", true),
+                ("/x/network/build", false),
+            ] {
+                assert_eq!(leave.takes(Path::new(path)), out, "{path}");
+            }
+        }
     }
 }

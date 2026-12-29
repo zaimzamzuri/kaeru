@@ -35,9 +35,9 @@ impl Home {
         if let Some(data) = std::env::var_os("KAERU_DATA").filter(|d| !d.is_empty()) {
             return Ok(Home::other(Path::new(&data), &user));
         }
-        let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-        Ok(Home { data: Path::new(&local).join("Kaeru"), door: format!("kaeru-{user}") })
+        Ok(Home { data: platform::data_folder()?, door: format!("kaeru-{user}") })
     }
+
     fn other(data: &Path, user: &str) -> Home {
         let data = std::path::absolute(data).unwrap_or_else(|_| data.into());
         // Two places never share a door. FNV-1a, because its result stays the same with every version of Rust.
@@ -75,7 +75,7 @@ pub type Call = Arc<dyn Fn(&str, &Value) -> Answer + Send + Sync>;
 impl Server {
     /// Fails if somebody else has this door already.
     pub fn new(home: &Home) -> io::Result<Server> {
-        Ok(Server { door: door::Door::new(&home.door)?, clients: Arc::default() })
+        Ok(Server { door: door::Door::new(home)?, clients: Arc::default() })
     }
 
     pub fn clients(&self) -> Arc<Clients> {
@@ -169,7 +169,7 @@ const OVER: &str = "Kaeru's service has ended.";
 impl Client {
     /// Connects to a service that runs. Everything it tells arrives at the second part, which ends when the service does.
     pub async fn connect(home: &Home) -> io::Result<(Client, mpsc::UnboundedReceiver<Value>)> {
-        let (read, mut write) = tokio::io::split(door::knock(&home.door).await?);
+        let (read, mut write) = tokio::io::split(door::knock(home).await?);
         let (say, mut said) = mpsc::unbounded_channel::<String>();
         let (tell, events) = mpsc::unbounded_channel();
         let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
@@ -233,7 +233,7 @@ impl Client {
                 Err(_) if !started => {
                     let here = std::env::current_exe().map_err(|e| e.to_string())?;
                     let program =
-                        find_service(&here).ok_or("kaeru-service.exe is missing. Put it beside Kaeru again.")?;
+                        find_service(&here).ok_or(format!("{} is missing. Put it beside Kaeru again.", service()))?;
                     platform::start_apart(&program, &[]).map_err(|e| format!("{}: {e}", program.display()))?;
                     started = true;
                 }
@@ -250,7 +250,11 @@ impl Client {
     }
 }
 
+fn service() -> String {
+    format!("kaeru-service{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// Beside this program, or one folder up: the command line has a folder of its own.
 fn find_service(here: &Path) -> Option<PathBuf> {
-    here.ancestors().skip(1).take(2).map(|folder| folder.join("kaeru-service.exe")).find(|p| p.is_file())
+    here.ancestors().skip(1).take(2).map(|folder| folder.join(service())).find(|p| p.is_file())
 }

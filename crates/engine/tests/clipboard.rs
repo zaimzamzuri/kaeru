@@ -1,4 +1,5 @@
 //! The clipboard history, tried with a clipboard of its own. The one of the person at this computer is never read or changed.
+#![cfg(windows)]
 
 mod common;
 

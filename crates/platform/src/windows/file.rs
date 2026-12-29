@@ -95,6 +95,11 @@ pub fn write_at(file: &File, mut data: &[u8], mut at: u64) -> io::Result<()> {
     Ok(())
 }
 
+/// Comes back when the disk has what was written.
+pub fn settle(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
 /// Reserves the room for the whole file, so that a full disk shows at the beginning and not after an hour. The length of
 /// the file does not change.
 pub fn reserve(file: &File, size: u64) -> io::Result<()> {

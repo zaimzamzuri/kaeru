@@ -1,8 +1,9 @@
 //! What a job is made of, and which state may follow which.
 
-use platform::{Stamp, Volume};
+pub use crate::place::Place;
+use platform::Stamp;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// An enumeration with one name for the database, the window and the command line.
 macro_rules! named {
@@ -178,35 +179,6 @@ pub struct NewJob {
     pub target: PathBuf,
     #[serde(default)]
     pub options: Options,
-}
-
-/// A place that is found again when its drive comes back with another letter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Place {
-    pub volume: Volume,
-    pub rest: PathBuf,
-}
-
-impl Place {
-    pub fn of(path: &Path) -> std::io::Result<Place> {
-        let volume = platform::volume_of(path)?;
-        let rest = path.strip_prefix(&volume.root).unwrap_or(Path::new("")).to_path_buf();
-        Ok(Place { volume, rest })
-    }
-    /// As it was when the job was made.
-    pub fn shown(&self) -> PathBuf {
-        self.volume.root.join(&self.rest)
-    }
-    /// Where it is now. None: its drive is not connected.
-    pub fn now(&self) -> Option<PathBuf> {
-        crate::breaks::fails("drive").ok()?;
-        platform::find_volume(&self.volume.id).map(|root| root.join(&self.rest))
-    }
-    /// How people call the drive.
-    pub fn drive(&self) -> String {
-        let letter = self.volume.root.to_string_lossy().trim_end_matches('\\').to_string();
-        if self.volume.label.is_empty() { letter } else { format!("{} ({letter})", self.volume.label) }
-    }
 }
 
 /// One of the things that the user chose, and its name in the target.

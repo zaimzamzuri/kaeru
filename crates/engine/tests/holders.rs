@@ -1,4 +1,5 @@
 //! Who holds something. The programs that hold it are started here, and nothing else is ever closed.
+#![cfg(windows)]
 
 mod common;
 
