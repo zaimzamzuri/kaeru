@@ -19,7 +19,12 @@ use std::time::{Duration, Instant};
 const MOST: u64 = 512 << 20;
 const TIME: Duration = Duration::from_millis(2500);
 /// So many small files are tried.
-const FEW: usize = 48;
+const FEW: usize = 512;
+/// The first ones are slower than all that follow: threads begin, folders are new, and nothing is remembered yet.
+const WARM: u32 = 64;
+/// Milliseconds for each file that a sample does not show: its notes, its line in the list, and one more look at the end. It
+/// was measured with 12,000 files.
+const NOTES: f64 = 1.0;
 /// Larger files are copied one by one, and there only the bytes count.
 const SMALL: u64 = 4 << 20;
 
@@ -269,7 +274,8 @@ impl Estimate {
         if !small.is_empty() {
             let began = Instant::now();
             let next = std::sync::atomic::AtomicUsize::new(0);
-            let done = Mutex::new((0u32, 0u64));
+            // How many, how many bytes, and when the first ones were behind it.
+            let done = Mutex::new((0u32, 0u64, None));
             std::thread::scope(|threads| {
                 for _ in 0..hands {
                     threads.spawn(|| {
@@ -278,16 +284,23 @@ impl Estimate {
                             let Some(file) = small.get(n).filter(|_| began.elapsed() < 2 * TIME) else { return };
                             if !self.control.stopped() && one_small(&folder.join(format!("small {n}")), file).is_ok() {
                                 let mut done = done.lock().unwrap();
-                                *done = (done.0 + 1, done.1 + file.size);
+                                (done.0, done.1) = (done.0 + 1, done.1 + file.size);
+                                if done.0 == WARM {
+                                    done.2 = Some((began.elapsed(), done.1));
+                                }
                             }
                         }
                     });
                 }
             });
-            let ((files, b), t) = (*done.lock().unwrap(), began.elapsed());
+            let ((mut files, mut b, warm), mut t) = (*done.lock().unwrap(), began.elapsed());
+            if let Some((until, so_many)) = warm.filter(|_| files >= 2 * WARM) {
+                (files, b, t) = (files - WARM, b - so_many, t.saturating_sub(until));
+            }
             if files > 0 {
                 little = Some((b, t));
-                each = Some(t.as_secs_f64() * 1000.0 / f64::from(files));
+                let bytes_take = if time.is_zero() { 0.0 } else { b as f64 / bytes as f64 * time.as_secs_f64() };
+                each = Some((t.as_secs_f64() - bytes_take).max(0.0) * 1000.0 / f64::from(files));
             }
         }
         let mut view = self.view.lock().unwrap();
@@ -299,7 +312,7 @@ impl Estimate {
         view.speed = Some(speed as u64);
         view.each = each;
         // Small files cost their bytes and a little more: a name, a time, a moment until the disk has them.
-        let extra = if bytes == 0 { 0.0 } else { each.unwrap_or(0.0) * view.new_files as f64 };
+        let extra = (if bytes == 0 { 0.0 } else { each.unwrap_or(0.0) } + NOTES) * view.new_files as f64;
         view.time = Some((view.new_bytes as f64 / speed.max(1.0) * 1000.0 + extra) as i64);
         Ok(())
     }
