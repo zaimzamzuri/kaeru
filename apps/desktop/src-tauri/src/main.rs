@@ -245,6 +245,7 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                     quick.follow(&app, &settings);
                 }
                 shell.jobs(&app, &client.call("jobs", json!({})).await.unwrap_or_default());
+                shell.backups(&client.call("backups", json!({})).await.unwrap_or_default());
                 while let Some(event) = events.recv().await {
                     match event["event"].as_str() {
                         Some("show") => {
@@ -261,6 +262,7 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                         Some("job") => shell.job(&app, &event["job"]),
                         Some("gone") => shell.gone(&app, event["id"].as_i64().unwrap_or(0)),
                         Some("check") => shell.check(&app, &event["check"]),
+                        Some("backup") => shell.backup(&app, &event["backup"]),
                         Some("afresh") => shell.jobs(&app, &client.call("jobs", json!({})).await.unwrap_or_default()),
                         _ => {}
                     }

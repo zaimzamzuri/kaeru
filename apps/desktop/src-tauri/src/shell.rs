@@ -33,6 +33,8 @@ struct Kept {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Brief {
     pub state: String,
+    /// Copy, move, backup or restore.
+    pub work: String,
     pub name: String,
     pub target: String,
     pub all: u64,
@@ -46,9 +48,11 @@ impl Brief {
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let names = job["names"].as_array().map_or(0, Vec::len);
         let first = text(&job["names"][0]);
+        let name = if names > 1 { format!("{first} and {} more", names - 1) } else { first };
         Brief {
             state: text(&job["state"]),
-            name: if names > 1 { format!("{first} and {} more", names - 1) } else { first },
+            name: if job["work"] == "backup" { format!("Backup of {name}") } else { name },
+            work: text(&job["work"]),
             target: text(&job["target"]),
             all: if job["scanned"] == true { job["tally"]["all"]["bytes"].as_u64().unwrap_or(0) } else { 0 },
             settled: job["settled"].as_u64().unwrap_or(0),
@@ -62,6 +66,7 @@ pub struct Shell {
     data: PathBuf,
     kept: Mutex<Kept>,
     jobs: Mutex<BTreeMap<i64, Brief>>,
+    backups: Mutex<BTreeMap<i64, Known>>,
     /// The page with which the next window begins.
     pub page: Mutex<Option<String>>,
     theme: Mutex<String>,
@@ -97,7 +102,10 @@ fn news(before: Option<&Brief>, now: &Brief) -> Option<(&'static str, String)> {
     }
     let place = Path::new(&now.target).file_name().map_or(now.target.clone(), |n| n.to_string_lossy().into_owned());
     let title = match now.state.as_str() {
+        // Every hour the same message helps nobody. How a backup is doing is said in `told`.
+        "completed" | "problems" | "failed" if now.work == "backup" => return None,
         "completed" => "Everything is there",
+        "problems" if now.work == "restore" => "Some files could not be restored",
         "problems" => "Some files could not be copied",
         "waiting_answer" => "Kaeru needs your answer",
         "waiting_device" => "Kaeru waits for a drive",
@@ -106,6 +114,40 @@ fn news(before: Option<&Brief>, now: &Brief) -> Option<(&'static str, String)> {
         _ => return None,
     };
     Some((title, format!("{} to {place}", now.name)))
+}
+
+/// What is known of a backup.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Known {
+    /// It was whole at least once.
+    done: bool,
+    trouble: bool,
+}
+
+/// What is said about a backup, if the window is closed: that there is one now, and when it begins to have trouble.
+fn told(before: Option<Known>, backup: &Value) -> (Known, Option<(&'static str, String)>) {
+    let state = backup["job"]["state"].as_str().unwrap_or_default();
+    let trouble = match state {
+        "problems" | "failed" => true,
+        "" => backup["problem"].as_str().is_some_and(|p| !p.is_empty()),
+        // On its way: nobody knows yet, so it stays as it was.
+        _ => before.is_some_and(|b| b.trouble),
+    };
+    let now = Known { done: !backup["done"].is_null(), trouble };
+    let name = backup["name"].as_str().unwrap_or_default();
+    let news = before.and_then(|b| {
+        if now.trouble && !b.trouble {
+            let why = [&backup["problem"], &backup["job"]["reason"]];
+            let why =
+                why.iter().filter_map(|w| w.as_str()).find(|w| !w.is_empty()).unwrap_or("Some files are not in it.");
+            Some(("A backup needs a look", format!("{name}: {why}")))
+        } else if now.done && !b.done {
+            Some(("The first backup is done", format!("{name} is safe now.")))
+        } else {
+            None
+        }
+    });
+    (now, news)
 }
 
 /// What is said about a check that is over, if the window is closed.
@@ -121,6 +163,17 @@ fn verdict(check: &Value) -> Option<(&'static str, String)> {
             "failed" => Some(("The search for duplicates could not go on", last(&check["places"][0]))),
             "done" if bytes == 0 => Some(("No file is there twice", last(&check["places"][0]))),
             "done" => Some(("Kaeru has found duplicates", format!("They take {}.", engine::run::size(bytes)))),
+            _ => None,
+        };
+    }
+    if check["what"] == "backup" {
+        let name = format!("{} of {}", last(&check["folder"]), check["date"].as_str().unwrap_or_default());
+        return match check["state"].as_str()? {
+            "failed" => Some(("A backup could not be checked", name)),
+            "done" if count("wrong") + count("missing") + count("unread") > 0 => {
+                Some(("Something in a backup is not as it should be", name))
+            }
+            "done" => Some(("The backup is as it was written", name)),
             _ => None,
         };
     }
@@ -154,6 +207,7 @@ impl Shell {
             data: data.into(),
             kept: Mutex::new(kept),
             jobs: Mutex::default(),
+            backups: Mutex::default(),
             page: Mutex::default(),
             theme: Mutex::new("system".into()),
             notify: AtomicBool::new(true),
@@ -199,6 +253,28 @@ impl Shell {
         let before = self.jobs.lock().unwrap().insert(id, now.clone());
         self.show(app);
         if let Some((title, text)) = news(before.as_ref(), &now)
+            && self.notify.load(Ordering::Relaxed)
+            && app.get_webview_window(WINDOW).is_none()
+        {
+            tray::say(app, title, &text);
+        }
+    }
+
+    /// How all backups are. That is no news.
+    pub fn backups(&self, all: &Value) {
+        let all = all.as_array().into_iter().flatten().filter_map(|b| Some((b["id"].as_i64()?, told(None, b).0)));
+        *self.backups.lock().unwrap() = all.collect();
+    }
+
+    pub fn backup(&self, app: &AppHandle, backup: &Value) {
+        let id = backup["id"].as_i64().unwrap_or(0);
+        let news = {
+            let mut all = self.backups.lock().unwrap();
+            let (now, news) = told(all.get(&id).copied(), backup);
+            all.insert(id, now);
+            news
+        };
+        if let Some((title, text)) = news
             && self.notify.load(Ordering::Relaxed)
             && app.get_webview_window(WINDOW).is_none()
         {
@@ -388,6 +464,34 @@ mod tests {
         assert_eq!(news(None, &done), None);
         assert_eq!(news(Some(&runs), &brief("paused")), None, "the user did that");
         assert!(news(Some(&runs), &brief("waiting_answer")).is_some());
+    }
+
+    #[test]
+    fn a_backup_says_only_what_changes() {
+        let b = |state: &str, problem: &str, done: Value| json!({ "id": 1, "name": "Mine", "done": done, "problem": problem, "job": if state.is_empty() { Value::Null } else { json!({ "state": state, "reason": "" }) } });
+        let mut before = None;
+        let mut say = |b: Value| {
+            let (now, news) = told(before, &b);
+            before = Some(now);
+            news.map(|n| n.0)
+        };
+        assert_eq!(say(b("queued", "", Value::Null)), None);
+        assert_eq!(say(b("running", "", Value::Null)), None);
+        assert_eq!(say(b("", "", json!(5))), Some("The first backup is done"));
+        assert_eq!(say(b("running", "", json!(5))), None);
+        assert_eq!(say(b("problems", "", json!(6))), Some("A backup needs a look"));
+        // The same trouble every hour is said once.
+        assert_eq!((say(b("running", "", json!(6))), say(b("problems", "", json!(7)))), (None, None));
+        assert_eq!(
+            (say(b("", "", json!(8))), say(b("failed", "E: is full", json!(8)))),
+            (None, Some("A backup needs a look"))
+        );
+        let run =
+            |state: &str| Brief::of(&json!({ "state": state, "work": "backup", "names": ["a"], "target": "E:\\b" }));
+        assert_eq!(news(Some(&run("running")), &run("completed")), None);
+        assert_eq!(news(Some(&run("running")), &run("waiting_space")).unwrap().1, "Backup of a to b");
+        let check = json!({ "what": "backup", "folder": r"E:\Mine", "date": "2026-12-29 14.30", "state": "done", "counts": { "match": 3 } });
+        assert_eq!(verdict(&check), Some(("The backup is as it was written", "Mine of 2026-12-29 14.30".into())));
     }
 
     #[test]

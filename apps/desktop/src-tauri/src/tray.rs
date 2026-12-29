@@ -166,7 +166,16 @@ mod tests {
     use super::*;
 
     fn brief(state: &str, settled: u64) -> Brief {
-        Brief { state: state.into(), name: "x".into(), target: String::new(), all: 200, settled, speed: 0, left: None }
+        Brief {
+            state: state.into(),
+            work: "copy".into(),
+            name: "x".into(),
+            target: String::new(),
+            all: 200,
+            settled,
+            speed: 0,
+            left: None,
+        }
     }
 
     #[test]

@@ -454,6 +454,11 @@ impl Engine {
         (every > 0 && !b.roots.is_empty()).then(|| b.tried.map_or(b.created, |t| t + every))
     }
 
+    /// Backups come by themselves, so somebody has to stay for them.
+    pub fn has_timetable(&self) -> bool {
+        self.store.backups().is_ok_and(|all| all.iter().any(|b| self.due(b).is_some()))
+    }
+
     /// Starts every backup that is due and possible. How long until somebody has to look again.
     pub(super) fn start_backups(&self) -> Result<Option<Duration>, String> {
         let now = crate::store::now();
@@ -584,7 +589,10 @@ impl Engine {
         }
         let folder = b.folder.now().ok_or_else(|| format!("{} is not connected.", b.folder.drive()))?;
         if self.is_read(&b, &folder)? {
-            return Err("Somebody restores from this backup or checks it right now. Wait until that is done.".into());
+            return Err(
+                "Something is being restored from this backup, or it is being checked. Wait for that, or cancel it."
+                    .into(),
+            );
         }
         let shelf = Shelf::at(&folder);
         let bad = |e: std::io::Error| e.to_string();

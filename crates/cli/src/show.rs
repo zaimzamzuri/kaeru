@@ -45,10 +45,13 @@ fn names(job: &Value) -> String {
     }
 }
 
-fn state(job: &Value) -> &'static str {
+pub fn state(job: &Value) -> &'static str {
     match text(&job["state"]) {
         "queued" => "waits for its turn",
         "scanning" => "looks at the files",
+        "running" if job["now"]["phase"] == "arranging" => "puts the backup together",
+        "running" if job["work"] == "backup" => "backs up",
+        "running" if job["work"] == "restore" => "restores",
         "running" => "copies",
         "stopping" => "stops",
         "paused" => "paused",
@@ -80,8 +83,10 @@ pub fn progress(job: &Value, width: usize) -> String {
     if let Some(left) = job["left"].as_i64() {
         parts.push(format!("{} left", time(left)));
     }
-    if text(&job["now"]["phase"]) == "checking" {
-        parts.push("checks the copy".into());
+    match text(&job["now"]["phase"]) {
+        "checking" => parts.push("checks the copy".into()),
+        "arranging" => parts = vec![state(job).into()],
+        _ => {}
     }
     if text(&job["state"]).starts_with("waiting") {
         parts = vec![state(job).into()];
@@ -111,7 +116,12 @@ pub fn summary(job: &Value) -> String {
     if !reason.is_empty() {
         out += &format!("  {reason}\n");
     }
-    let verb = if job["work"] == "move" { "moved" } else { "copied" };
+    let verb = match text(&job["work"]) {
+        "move" => "moved",
+        "restore" => "restored",
+        "backup" => "backed up",
+        _ => "copied",
+    };
     for (name, what) in [
         ("done", verb),
         ("same", "were there already"),

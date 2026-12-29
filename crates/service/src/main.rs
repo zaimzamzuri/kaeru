@@ -68,7 +68,7 @@ fn run(home: &Home) -> Result<(), String> {
                 }
                 tokio::select! {
                     () = changed => {}
-                    () = tokio::time::sleep(ALONE) => if clients.count.load(Ordering::SeqCst) == 0 && engine.is_idle() { return },
+                    () = tokio::time::sleep(ALONE) => if clients.count.load(Ordering::SeqCst) == 0 && engine.is_idle() && !engine.has_timetable() { return },
                 }
             }
         };

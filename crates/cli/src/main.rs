@@ -1,5 +1,6 @@
 //! Kaeru on the command line. It asks the service, exactly as the window does.
 
+mod backup;
 mod bench;
 mod check;
 mod show;
@@ -25,6 +26,8 @@ const HELP: &str = r"Kaeru copies large files so that a copy goes on after a cra
   kaeru limit JOB MB             at most this many megabytes a second, 0 for no limit
   kaeru answer JOB skip | replace | newer | both
                                  what to do with names that are there already
+  kaeru backup                   all backups. kaeru backup help shows how to make them and how to restore
+
   kaeru hash FILE... [--sum SUM] [--blake3]
                                  the SHA-256 of files and folders, or whether they have this SHA-256 or BLAKE3.
                                  A list such as SHA256SUMS: whether every file in it is what it should be
@@ -79,8 +82,10 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 5] = ["--from", "--if-exists", "--limit", "--size", "--sum"];
-const ALONE: [&str; 7] = ["--verify", "--online", "--detach", "--json", "--blake3", "--content", "--pause"];
+const WITH_VALUE: [&str; 9] =
+    ["--every", "--from", "--if-exists", "--leave-out", "--limit", "--name", "--size", "--sum", "--to"];
+const ALONE: [&str; 8] =
+    ["--verify", "--online", "--detach", "--json", "--blake3", "--content", "--pause", "--original"];
 
 impl Words {
     fn read(mut args: impl Iterator<Item = String>) -> std::result::Result<Words, String> {
@@ -108,6 +113,10 @@ impl Words {
     fn value(&self, name: &str) -> Option<&str> {
         self.switches.iter().rev().find(|s| s.0 == name).map(|s| s.1.as_str())
     }
+    /// Of a switch that can be there more than once.
+    fn values(&self, name: &str) -> Vec<&str> {
+        self.switches.iter().filter(|s| s.0 == name).map(|s| s.1.as_str()).collect()
+    }
     fn number(&self, name: &str) -> Result<Option<u32>> {
         let read = |v: &str| v.parse().map_err(|_| Trouble::Usage(format!("{name} needs a whole number.")));
         self.value(name).map(read).transpose()
@@ -133,6 +142,10 @@ fn main() -> ExitCode {
             Ok(0)
         }
         _ => Words::read(args).map_err(Trouble::Usage).and_then(|words| {
+            if command == "backup" && words.plain.first().is_some_and(|w| w == "help") {
+                print!("{}", backup::HELP);
+                return Ok(0);
+            }
             if command == "bench" {
                 return bench::run(&words.plain, words.value("--size"), words.has("--json"));
             }
@@ -190,9 +203,9 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
             println!("{value}")
         }
     };
-    const KNOWN: [&str; 18] = [
+    const KNOWN: [&str; 19] = [
         "copy", "move", "paste", "list", "show", "watch", "pause", "resume", "cancel", "retry", "again", "first",
-        "forget", "limit", "answer", "quit", "drives", "eject",
+        "forget", "limit", "answer", "quit", "drives", "eject", "backup",
     ];
     if !KNOWN.contains(&command) {
         return usage(format!("Kaeru does not know \"{command}\"."));
@@ -224,6 +237,7 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
         return follow(&client, &mut events, job, json).await;
     }
     match command {
+        "backup" => return backup::run(&client, &mut events, words).await,
         "list" => {
             let jobs = client.call("jobs", json!({})).await?;
             say(&jobs);
@@ -321,13 +335,18 @@ fn pasted(words: &Words) -> Result<Value> {
     )
 }
 
-fn job(work: &str, sources: Vec<PathBuf>, target: PathBuf, words: &Words) -> Result<Value> {
+/// What to do with names that are there already.
+fn taken(words: &Words) -> Result<&str> {
     let if_exists = words.value("--if-exists").unwrap_or("ask");
     if !["ask", "skip", "replace", "newer", "both"].contains(&if_exists) {
         return usage("--if-exists is ask, skip, replace, newer or both.");
     }
+    Ok(if_exists)
+}
+
+fn job(work: &str, sources: Vec<PathBuf>, target: PathBuf, words: &Words) -> Result<Value> {
     let options = json!({
-        "if_exists": if_exists, "verify": words.has("--verify"), "online": words.has("--online"),
+        "if_exists": taken(words)?, "verify": words.has("--verify"), "online": words.has("--online"),
         "limit": words.number("--limit")?.unwrap_or(0),
     });
     Ok(json!({ "work": work, "sources": sources, "target": target, "options": options }))
@@ -368,7 +387,8 @@ async fn follow(
             if live {
                 print!("\r{}\r", " ".repeat(show::width()));
             }
-            if !json {
+            // What came of a backup is said by whoever asked for it.
+            if !json && !(job["work"] == "backup" && code == 0) {
                 print!("{}", summary(&job));
                 if code == 4 {
                     println!("  kaeru answer {id} skip | replace | newer | both");

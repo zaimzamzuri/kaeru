@@ -206,3 +206,64 @@ fn what_it_says_and_how_it_ends() {
         assert_eq!(place.kaeru(words).status.code(), Some(code), "{words:?}");
     }
 }
+
+#[test]
+fn a_backup_and_back_again() {
+    let place = Place::new();
+    let said = |words: &[&str], code: i32| {
+        let out = place.kaeru(words);
+        let (text, wrong) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(code), "{words:?}: {text}{wrong}");
+        text.replace("\r\n", "\n") + &wrong
+    };
+    std::fs::create_dir(place.at("from/deep")).unwrap();
+    std::fs::write(place.at("from/a.txt"), "one").unwrap();
+    std::fs::write(place.at("from/deep/b.bin"), bytes(3 << 20)).unwrap();
+    std::fs::write(place.at("from/deep/c.log"), "left out").unwrap();
+    // Before it begins: how much, and how long.
+    let first = said(&["backup", "estimate", "from", "to", "--leave-out", "*.log"], 0);
+    assert!(first.starts_with("3.0 MB in 2 files.") && first.contains("It takes about"), "{first}");
+    let made = said(&["backup", "new", "from", "to", "--name", "Mine", "--every", "0", "--leave-out", "*.log"], 0);
+    assert!(made.contains(r"to\Mine.") && made.contains("2 files") && made.contains("2 new, 3.0 MB"), "{made}");
+    assert!(said(&["backup", "now", "1"], 0).contains("Nothing has changed since 20"));
+    std::fs::write(place.at("from/a.txt"), "two!").unwrap();
+    assert!(said(&["backup", "now", "1"], 0).contains("1 new, 4 B"));
+    let b = place.lines(&["backup", "--json"])[0][0].take();
+    let old = b["dates"][1]["date"].as_str().unwrap().to_string();
+    // It is as ordinary as a folder can be.
+    assert_eq!(std::fs::read_to_string(place.at("to/Mine").join(&old).join("from/a.txt")).unwrap(), "one");
+    assert!(said(&["backup", "dates", "1"], 0).contains("2 dates"));
+    assert!(said(&["backup", "files", "1", &old, "from/deep"], 0).contains(r"from\deep\b.bin"));
+    assert!(said(&["backup", "find", "1", "latest", "A.T"], 0).contains(r"4 B  from\a.txt"));
+    said(&["backup", "restore", "1", &old], 2);
+    assert!(said(&["backup", "restore", "1", &old, "from/a.txt", "--to", "back"], 0).contains("1 file (3 B) restored"));
+    assert_eq!(std::fs::read_to_string(place.at("back/a.txt")).unwrap(), "one");
+    // Where it was. The one that is there now is asked about, or replaced when somebody says so.
+    let asks = said(&["backup", "restore", "1", &old, "from/a.txt", "--original"], 4);
+    assert!(said(&["backup", "remove", "1", &old], 1).contains("restored"), "it was removed under a restore");
+    let job = asks.split("kaeru answer ").nth(1).and_then(|t| t.split(' ').next()).expect("it asks");
+    said(&["cancel", job], 0);
+    said(&["backup", "restore", "1", &old, "from/a.txt", "--original", "--if-exists", "replace"], 0);
+    assert_eq!(std::fs::read_to_string(place.at("from/a.txt")).unwrap(), "one");
+    assert!(said(&["backup", "check", "1", "latest"], 0).contains("2 of 2 files are as they were written"));
+    // A drive that forgets.
+    let stored = place.at("to/Mine").join(&old).join("from/a.txt");
+    let mut free = std::fs::metadata(&stored).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    free.set_readonly(false);
+    std::fs::set_permissions(&stored, free).unwrap();
+    std::fs::write(&stored, "oне").unwrap();
+    let bad = said(&["backup", "check", "1", &old], 3);
+    assert!(bad.contains(r"a.txt: is not as it was written") && bad.contains("1 of 2 files"), "{bad}");
+    said(&["backup", "pin", "1", &old], 0);
+    assert!(said(&["backup", "dates", "1"], 0).contains("pinned"));
+    said(&["backup", "remove", "1", &old], 0);
+    assert!(!place.at("to/Mine").join(&old).exists());
+    assert!(said(&["backup", "set", "1", "--every", "30", "--name", "Ours"], 0).contains("the next one at"));
+    said(&["backup", "forget", "1"], 0);
+    assert!(said(&["backup"], 0).starts_with("No backups yet"));
+    assert!(said(&["backup", "open", "to/Mine"], 0).contains("1 date"));
+    said(&["backup", "now", "9"], 1);
+    said(&["backup", "fly"], 2);
+    assert!(said(&["backup", "help"], 0).contains("kaeru backup restore"));
+}
