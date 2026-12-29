@@ -99,9 +99,10 @@ export function Progress({ check }: { check: Check }) {
   );
 }
 
-function One({ check, attempt }: { check: Check; attempt: Try }) {
+export function One({ check, attempt }: { check: Check; attempt: Try }) {
   const { mood, title, about } = verdict(check);
   const two = check.what === "folders";
+  const stored = check.what === "backup";
   const [a, b] = two ? [leaf(check.first!), leaf(check.second!)] : ["", ""];
   const act = (what: string) => () => attempt(() => ask(what, { id: check.id }));
   return (
@@ -110,7 +111,7 @@ function One({ check, attempt }: { check: Check; attempt: Try }) {
         <Frog mood={mood} grey={check.state === "stopped"} width={48} />
         <div>
           <h2>{title}</h2>
-          <p title={two ? `${check.first}\n${check.second}` : check.files!.join("\n")}>{checkNames(check)}{about && ` · ${about}`}{check.finished && ` · ${when(check.finished)}`}</p>
+          <p title={two ? `${check.first}\n${check.second}` : stored ? check.folder : check.files!.join("\n")}>{checkNames(check)}{about && ` · ${about}`}{check.finished && ` · ${when(check.finished)}`}</p>
         </div>
         <div className="actions">
           {two && !check.content && check.state === "done" && (check.counts.same ?? 0) + (check.counts.different ?? 0) > 0 && (
@@ -122,14 +123,14 @@ function One({ check, attempt }: { check: Check; attempt: Try }) {
         </div>
       </header>
       {!isOver(check) && <Progress check={check} />}
-      {!two && check.state !== "failed" && <Promise_ check={check} />}
-      <Group check={check} kind="wrong" title="Not what it should be" bad />
+      {!two && !stored && check.state !== "failed" && <Promise_ check={check} />}
+      <Group check={check} kind="wrong" title={stored ? "Not as it was written" : "Not what it should be"} bad />
       <Group check={check} kind="missing" title="Not there" bad />
       <Group check={check} kind="unread" title={two ? "Not compared" : "Could not be read"} bad />
       <Group check={check} kind="different" title="Different" />
       <Group check={check} kind="only_first" title={`Only in ${a}`} />
       <Group check={check} kind="only_second" title={`Only in ${b}`} />
-      <Group check={check} kind="match" title="As it should be" />
+      {!stored && <Group check={check} kind="match" title="As it should be" />}
       <Group check={check} kind="sum" title={files(check.counts.sum ?? 0) === "1 file" ? "Its sums" : "Their sums"} />
     </section>
   );

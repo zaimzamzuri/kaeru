@@ -9,6 +9,14 @@
 - **Not every program that uses something can be found.** Programs of an administrator, services and parts of Windows show with their files, but not with a folder they only stand in. Drivers never show.
 - **Kaeru ends no part of Windows, no service and no program of an administrator,** and never closes a single file inside another program.
 - **Removing a drive** was tried up to the moment at which Windows is asked, and not with a real drive.
+- **Backups come by themselves only while Kaeru runs.** Turn on *Start with Windows* for that. A backup that was due while the computer was off comes as soon as it can.
+- **A backup sees that a file has changed by its size and its time.** A program that changes a file and puts its old time back, as VeraCrypt can do with its containers, is not noticed.
+- **Files that another program holds open** are not in a backup in their newest state, for example Outlook's while it runs. The last version that could be read stays, and Kaeru names them.
+- **A large file with a small change is stored again as a whole.** That is the price of ordinary files.
+- **Backups are not encrypted.** Whoever has the drive can read them. Use an encrypted drive if that matters.
+- **A backup on the same disk helps against mistakes, not against a broken disk.** Kaeru says so where it finds it.
+- **Whoever can write to the drive can also change a backup.** Files in it are write-protected against mistakes. A check finds what was changed, and the next run copies it again if the original is still there.
+- **On drives without hard links (exFAT, FAT32) a date holds only what was new.** Kaeru puts it together when it restores. By hand you have to look in older dates too, and `Read me.txt` says so. This was tested by switching hard links off, not on such a drive.
 - **The clipboard history listens only while Kaeru runs.** It keeps at most 32 MB of one entry, and of a program's own formats only text, its looks, pictures and names of files.
 - **What looks like a password is guessed.** A password made of plain words is not hidden. Leave out the program it comes from, or pause.
 - **A program can be left out only if Windows still knows it** when something was copied. Some close too quickly for that.

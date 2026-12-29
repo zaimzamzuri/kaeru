@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { drive, ejectSays, helps, hiddenSays, keyName, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
-import type { Check, HiddenFolder, Holder, Job, Who } from "./types";
+import { backupSays, day, drive, ejectSays, every, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
+import type { Backup, Check, HiddenFolder, Holder, Job, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
   expect([0, 999, 1024, 3 * 2 ** 29, 150 * 2 ** 30].map(size)).toEqual(["0 B", "999 B", "1.0 KB", "1.5 GB", "150 GB"]);
@@ -55,4 +55,26 @@ test("who uses it, and a drive that stays", () => {
   expect(helps({ ...holder, kind: "system" })).toContain("leaves it alone");
   expect(ejectSays({ state: "gone" }, "H:")).toBe("H: can be pulled out now.");
   expect(ejectSays({ state: "still_there" }, "H:")).toContain("Leave H: in");
+});
+
+test("a backup never says that it is fine when it is not", () => {
+  const now = Date.now();
+  const b = (more: object = {}) => ({ id: 1, name: "Mine", sources: [{}], drive: "E:", here: true, done: now, problem: "", tidying: false, next: now + 1, dates: [{ missed: 0 }], ...more }) as unknown as Backup;
+  const job = (state: string, phase = "copying") => ({ state, work: "backup", reason: "why", now: { phase }, tally: { failed: { files: 1 }, busy: { files: 2 }, skipped: { files: 9 } } }) as unknown as Job;
+  const mood = (x: Backup, j: Job | null = null) => backupSays(x, j).mood;
+  expect(backupSays(b(), null)).toMatchObject({ mood: "happy", title: expect.stringMatching(/^Last backup today, /) });
+  expect(backupSays(b({ dates: [], done: null }), null)).toMatchObject({ mood: "asleep", title: "No backup yet" });
+  expect([mood(b({ here: false })), mood(b({ problem: "E: is broken" })), mood(b(), job("failed")), mood(b(), job("problems")), mood(b(), job("running"))]).toEqual(["asleep", "asks", "asks", "asks", "awake"]);
+  expect(backupSays(b(), job("problems")).title).toBe("3 files could not be backed up");
+  expect(backupSays(b(), job("running", "arranging")).title).toBe("Puts the new date together");
+  expect(backupSays(b({ dates: [{ missed: 4 }] }), null).about).toContain("4 files not in it");
+  const check = (counts: Check["counts"]) => verdict({ what: "backup", state: "done", active: 0, all: { files: 3, bytes: 0 }, done: { files: 3, bytes: 0 }, counts } as Check);
+  expect([check({ match: 3 }).title, check({ match: 2, missing: 1 })]).toEqual(["All 3 files are as they were written", expect.objectContaining({ mood: "asks", title: "1 file is not as it was written" })]);
+});
+
+test("dates and waiting as people say it", () => {
+  const noon = new Date(2026, 11, 29, 12).getTime();
+  expect([day(noon, noon), day(new Date(2026, 11, 28, 23, 59).getTime(), noon)]).toEqual(["Today", "Yesterday"]);
+  expect([every(60), every(45)]).toEqual(["Every hour", "Every 45 minutes"]);
+  expect([20_000, 600_000, 7_260_000, 273_600_000].map(lasts)).toEqual(["Less than a minute", "About 10 min", "About 2 h 01 min", "About 3 days 4 h"]);
 });

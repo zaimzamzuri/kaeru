@@ -26,7 +26,7 @@ export function Actions({ job, attempt, all = false }: { job: Job; attempt: Try;
       {canPause && <button onClick={act("pause")}><Pause size={16} />Pause</button>}
       {job.state === "paused" && <button className="main" onClick={act("resume")}><Play size={16} />Go on</button>}
       {(job.state === "problems" || job.state === "failed") && <button className="main" onClick={act("retry")}><RotateCcw size={16} />Try again</button>}
-      {all && isOver(job.state) && <button onClick={act("again")}><RotateCcw size={16} />{job.work === "move" ? "Move" : "Copy"} once more</button>}
+      {all && isOver(job.state) && <button onClick={act("again")}><RotateCcw size={16} />{{ copy: "Copy", move: "Move", backup: "Back up", restore: "Restore" }[job.work]} once more</button>}
       {!isOver(job.state) && job.state !== "stopping" && (
         <button
           className={sure ? "danger" : ""}
@@ -35,7 +35,7 @@ export function Actions({ job, attempt, all = false }: { job: Job; attempt: Try;
           <X size={16} />{sure ? "Really cancel?" : "Cancel"}
         </button>
       )}
-      {isOver(job.state) && <button aria-label={`Remove ${names(job.names)} from the list`} title="Remove from the list" className="icon" onClick={act("forget")}><X size={16} /></button>}
+      {isOver(job.state) && job.work !== "backup" && <button aria-label={`Remove ${names(job.names)} from the list`} title="Remove from the list" className="icon" onClick={act("forget")}><X size={16} /></button>}
     </div>
   );
 }
@@ -78,7 +78,7 @@ function Row({ job, attempt, open }: { job: Job; attempt: Try; open: () => void 
   const p = part(job);
   const said =
     job.state === "completed" ? [done.files > 0 && `${files(done.files)}, ${size(done.bytes)}`, same.files > 0 && `${files(same.files)} there already`, job.active >= 1000 && done.files > 0 && `in ${time(job.active)}`].filter(Boolean).join(", ")
-    : job.state === "problems" ? `${files(failed.files + busy.files)} could not be copied`
+    : job.state === "problems" ? `${files(failed.files + busy.files)} could not be ${job.work === "restore" ? "restored" : "copied"}`
     : job.state === "waiting_answer" ? `${files(question.files)} with names that are there already`
     : job.reason || (p !== null && !isOver(job.state) ? `${percent(p)} of ${size(job.tally.all.bytes)}` : "");
   const mood = job.state === "completed" ? "happy" : needsYou(job) ? "asks" : "asleep";

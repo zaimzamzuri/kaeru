@@ -1,26 +1,32 @@
-import { ArrowLeftRight, ClipboardList, Settings as Gear, ShieldCheck, Wrench } from "lucide-react";
+import { ArrowLeftRight, ClipboardList, History, Settings as Gear, ShieldCheck, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BackupPage } from "./BackupPage";
+import { Backups } from "./Backups";
 import { ask, firstPage, hear, system } from "./bridge";
 import { Checks } from "./Check";
 import { Clipboard } from "./Clipboard";
 import { Detail } from "./Detail";
-import { isAtWork, needsYou } from "./format";
+import { backupSays, isAtWork, needsYou } from "./format";
 import { Frog } from "./Frog";
+import { NewBackup } from "./NewBackup";
 import { NewCopy, type Wish } from "./NewCopy";
 import { Settings } from "./Settings";
 import { type Tool, Tools } from "./Tools";
 import { Transfers } from "./Transfers";
-import type { Check, Job, Settings as Wishes, Who } from "./types";
+import type { Backup, Check, Job, Settings as Wishes, Who } from "./types";
 
-type Name = "transfers" | "check" | "clipboard" | "tools" | "settings";
-export type Page = { name: Name } | { name: "job"; id: number };
-const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["check", "Check", ShieldCheck], ["clipboard", "Clipboard", ClipboardList], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
+type Name = "transfers" | "backups" | "check" | "clipboard" | "tools" | "settings";
+export type Page = { name: Name } | { name: "job" | "backup"; id: number };
+const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["backups", "Backups", History], ["check", "Check", ShieldCheck], ["clipboard", "Clipboard", ClipboardList], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
 /** Runs something the user asked for, and says so if it does not work. */
 export type Try = (work: () => Promise<unknown>) => Promise<boolean>;
 
 export function App() {
   const [jobs, setJobs] = useState<Map<number, Job> | null>(null);
   const [checks, setChecks] = useState<Map<number, Check>>(new Map());
+  const [backups, setBackups] = useState<Map<number, Backup>>(new Map());
+  /** The folders of a backup that somebody is about to make. */
+  const [fresh, setFresh] = useState<string[] | null>(null);
   const [who, setWho] = useState<Who | null>(null);
   const [tool, setTool] = useState<Tool>("in_use");
   const [settings, setSettings] = useState<Wishes | null>(null);
@@ -34,6 +40,8 @@ export function App() {
   const said = useRef(0);
   /** A page that wants dropped files for itself. */
   const drop = useRef<((paths: string[]) => void) | null>(null);
+  /** Folders that are dropped on these pages are backed up. */
+  const shelves = useRef(false);
 
   const attempt: Try = useCallback(async (work) => {
     try {
@@ -49,8 +57,9 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
-      const [all, seen, who, wishes, here] = await Promise.all([ask<Job[]>("jobs"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system()]);
+      const [all, saved, seen, who, wishes, here] = await Promise.all([ask<Job[]>("jobs"), ask<Backup[]>("backups"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system()]);
       setJobs(new Map(all.map((j) => [j.id, j])));
+      setBackups(new Map(saved.map((b) => [b.id, b])));
       setChecks(new Map(seen.map((c) => [c.id, c])));
       setWho(who);
       setSettings(wishes);
@@ -72,6 +81,8 @@ export function App() {
     void hear((e) => {
       if (e.event === "job") setJobs((all) => new Map(all).set(e.job.id, e.job));
       else if (e.event === "gone") setJobs((all) => new Map([...(all ?? [])].filter(([id]) => id !== e.id)));
+      else if (e.event === "backup") setBackups((all) => new Map(all).set(e.backup.id, e.backup));
+      else if (e.event === "backup_gone") setBackups((all) => new Map([...all].filter(([id]) => id !== e.id)));
       else if (e.event === "check") setChecks((all) => new Map(all).set(e.check.id, e.check));
       else if (e.event === "check_gone") setChecks((all) => new Map([...all].filter(([id]) => id !== e.id)));
       else if (e.event === "who") setWho((w) => (w && w.id > e.who.id ? w : e.who));
@@ -84,6 +95,7 @@ export function App() {
       else if (e.event === "drop") {
         setOver(false);
         if (drop.current) drop.current(e.paths);
+        else if (shelves.current) setFresh((f) => [...new Set([...(f ?? []), ...e.paths])]);
         else setWish((w) => ({ sources: [...new Set([...(w?.sources ?? []), ...e.paths])], target: w?.target ?? null, work: w?.work ?? "copy" }));
       }
     }).then((stop) => {
@@ -102,10 +114,16 @@ export function App() {
 
   const all = [...(jobs?.values() ?? [])];
   const job = page.name === "job" ? jobs?.get(page.id) : undefined;
-  const waits = all.filter((j) => j.state === "waiting_answer").length;
+  const copies = all.filter((j) => j.work !== "backup");
+  const shelf = [...backups.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+  const backup = page.name === "backup" ? backups.get(page.id) : undefined;
+  const jobOf = (b: Backup) => (b.job && jobs?.get(b.job.id)) ?? b.job;
+  const waits = copies.filter((j) => j.state === "waiting_answer").length;
+  const troubles = shelf.filter((b) => backupSays(b, jobOf(b)).mood === "asks").length;
   const mood = all.some(needsYou) ? "asks" : all.some((j) => isAtWork(j.state)) ? "awake" : "asleep";
   const go = (name: Name) => () => setPage({ name });
-  const here = page.name === "job" ? "transfers" : page.name;
+  const here = page.name === "backup" ? "backups" : page.name === "job" ? (job?.work === "backup" ? "backups" : "transfers") : page.name;
+  shelves.current = (here === "backups" || fresh !== null) && wish === null;
   return (
     <div className="app">
       <nav className="rail" aria-label="Kaeru">
@@ -118,6 +136,7 @@ export function App() {
             <Icon size={20} />
             {title}
             {name === "transfers" && waits > 0 && <em aria-label={`${waits} need your answer`}>{waits}</em>}
+            {name === "backups" && troubles > 0 && <em aria-label={`${troubles} need a look`}>{troubles}</em>}
           </button>
         ))}
       </nav>
@@ -131,6 +150,10 @@ export function App() {
           </div>
         ) : !jobs || !settings ? null : page.name === "settings" ? (
           <Settings settings={settings} keysWrong={keysWrong} attempt={attempt} />
+        ) : page.name === "backups" || (page.name === "backup" && !backup) ? (
+          <Backups backups={shelf} jobs={jobs} attempt={attempt} open={(id) => setPage({ name: "backup", id })} fresh={() => setFresh([])} />
+        ) : backup ? (
+          <BackupPage key={backup.id} backup={backup} job={jobOf(backup)} checks={[...checks.values()]} attempt={attempt} back={go("backups")} details={(id) => setPage({ name: "job", id })} />
         ) : page.name === "check" ? (
           <Checks checks={[...checks.values()]} attempt={attempt} drop={drop} />
         ) : page.name === "clipboard" ? (
@@ -138,18 +161,19 @@ export function App() {
         ) : page.name === "tools" ? (
           <Tools tool={tool} pick={setTool} who={who} checks={[...checks.values()]} hide={settings.hide} attempt={attempt} drop={drop} />
         ) : page.name === "job" && job ? (
-          <Detail job={job} attempt={attempt} back={go("transfers")} look={(paths) => attempt(async () => { await ask("who", { paths }); setTool("in_use"); setPage({ name: "tools" }); })} />
+          <Detail job={job} attempt={attempt} back={job.work === "backup" && job.backup !== null ? () => setPage({ name: "backup", id: job.backup! }) : go("transfers")} look={(paths) => attempt(async () => { await ask("who", { paths }); setTool("in_use"); setPage({ name: "tools" }); })} />
         ) : (
-          <Transfers jobs={all} attempt={attempt} open={(id) => setPage({ name: "job", id })} start={(w) => setWish(w)} />
+          <Transfers jobs={copies} attempt={attempt} open={(id) => setPage({ name: "job", id })} start={(w) => setWish(w)} />
         )}
       </main>
       {wish && settings && (
-        <NewCopy wish={wish} jobs={all} usual={settings.options} change={setWish} attempt={attempt} close={() => setWish(null)} started={() => { setWish(null); setPage({ name: "transfers" }); }} />
+        <NewCopy wish={wish} jobs={copies} usual={settings.options} change={setWish} attempt={attempt} close={() => setWish(null)} started={() => { setWish(null); setPage({ name: "transfers" }); }} />
       )}
+      {fresh && <NewBackup sources={fresh} change={setFresh} attempt={attempt} close={() => setFresh(null)} started={(id) => { setFresh(null); setPage({ name: "backup", id }); }} />}
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />
-          <b>{page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : page.name === "tools" && tool === "duplicates" ? "Let go to look for duplicates" : page.name === "tools" && tool === "hidden" ? "Let go to hide" : "Let go to copy"}</b>
+          <b>{shelves.current ? "Let go to back up" : page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : page.name === "tools" && tool === "duplicates" ? "Let go to look for duplicates" : page.name === "tools" && tool === "hidden" ? "Let go to hide" : "Let go to copy"}</b>
         </div>
       )}
       <div className="toast" role="alert" hidden={!wrong}>

@@ -392,6 +392,7 @@ fn a_damaged_backup_is_noticed_and_never_given_out_as_whole() {
         platform::set_times(&file, &was).unwrap();
     }
     assert_eq!(check()["counts"], json!({ "match": 1, "wrong": 2 }));
+    let backup = id.clone();
     let jobs = engine.call("backup_restore", &json!({ "id": id, "date": date, "target": place.at("back") })).unwrap();
     let id = jobs[0]["id"].as_i64().unwrap();
     let job = until(&engine, id, State::Problems);
@@ -399,6 +400,13 @@ fn a_damaged_backup_is_noticed_and_never_given_out_as_whole() {
     let bad = engine.call("items", &json!({ "id": id, "state": "failed" })).unwrap();
     assert!(bad.as_array().unwrap().iter().all(|i| i["note"] == "spoiled"), "{bad:#}");
     assert_eq!(tree(&place.at("back")).into_keys().collect::<Vec<_>>(), ["docs\\fine.txt"]);
+    // The originals did not change, and all the same the next run copies them again.
+    let b = again(&engine, &backup);
+    assert_eq!((&b["dates"][0]["new_files"], b["dates"].as_array().unwrap().len()), (&json!(2), 2), "{b:#}");
+    let newest = b["dates"][0]["date"].as_str().unwrap();
+    assert!(tree(&shelf(&place).date(newest).join("docs")) == tree(&place.at("from/docs")));
+    assert_eq!(shelf(&place).about().unwrap().unwrap().damaged, Vec::<String>::new());
+    assert_eq!(again(&engine, &backup)["dates"].as_array().unwrap().len(), 2, "nothing is new");
     engine.close();
 }
 

@@ -1,6 +1,7 @@
 //! Backups: which there are, when the next one is due, what is in them, and how something comes back out.
 
 use super::*;
+use crate::check::Kind;
 use crate::estimate::{Asked, Estimate};
 use crate::shelf::{About, Base, Head, Shelf, Source};
 use std::collections::HashSet;
@@ -162,7 +163,8 @@ impl Engine {
     }
 
     fn backup_view(&self, id: i64) -> Result<BackupView, String> {
-        // First the job: when it is gone, everything that came of it is written down.
+        // First the job and whether dates are going: when that is over, everything that came of it is written down.
+        let tidying = self.backups.tidying.lock().unwrap().contains(&id);
         let job = self.jobs_of(id)?.pop().map(|j| self.view_of(j)).transpose()?;
         let b = self.store.backup(id)?;
         let folder = b.folder.now();
@@ -193,7 +195,7 @@ impl Engine {
             dates: b.dates,
             next,
             job,
-            tidying: self.backups.tidying.lock().unwrap().contains(&b.id),
+            tidying,
         })
     }
 
@@ -402,6 +404,32 @@ impl Engine {
         Ok(Value::Null)
     }
 
+    /// Writes down what a check has found damaged, so that the next run copies it again.
+    pub(super) fn learn(&self, check: &Check) {
+        let Question::Backup { folder, date } = check.view().question else { return };
+        let bad: HashSet<String> = [Kind::Wrong, Kind::Unread, Kind::Missing]
+            .into_iter()
+            .flat_map(|kind| check.found(Some(kind), 0, usize::MAX))
+            .map(|f| f.name.to_lowercase())
+            .collect();
+        if bad.is_empty() {
+            return;
+        }
+        let shelf = Shelf::at(&folder);
+        let note = || -> std::io::Result<()> {
+            let (_, entries) = shelf.read(&date)?;
+            let Some(mut about) = shelf.about()? else { return Ok(()) };
+            let sums = entries.iter().filter(|e| bad.contains(&e.path.to_lowercase())).filter_map(|e| e.sum);
+            about.damaged.extend(sums.map(|s| check::hex(&s)));
+            about.damaged.sort();
+            about.damaged.dedup();
+            shelf.set_about(&about)
+        };
+        if let Err(e) = note() {
+            eprintln!("what is damaged in {} could not be noted: {e}", folder.display());
+        }
+    }
+
     // Making a new date
 
     fn at_work(&self, id: i64) -> Result<Option<Job>, String> {
@@ -607,12 +635,13 @@ impl Engine {
         self.tell_backup(id);
         let work = move || {
             let end = shelf.remove(&all, &dates, &|| !me.ending.load(Ordering::Relaxed));
-            me.backups.tidying.lock().unwrap().remove(&id);
             if let Ok(mut b) = me.store.backup(id) {
                 b.dates = me.dates_of(&shelf.folder).unwrap_or(b.dates);
                 b.problem = end.err().map_or(String::new(), |e| format!("Old dates could not be removed: {e}"));
                 let _ = me.store.save_backup(&b);
             }
+            // Only now, so that nobody sees that it is over and still the old list.
+            me.backups.tidying.lock().unwrap().remove(&id);
             me.tell_backup(id);
             me.wake();
         };

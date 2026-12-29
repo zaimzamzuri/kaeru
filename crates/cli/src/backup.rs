@@ -389,6 +389,9 @@ pub async fn run(client: &Client, events: &mut Events, words: &Words) -> Result<
                 }
                 let all = number(&c["all"]["files"]);
                 println!("{date}: {} of {} are as they were written.", all.saturating_sub(wrong), files(all));
+                if wrong > 0 {
+                    println!("The next backup copies what is damaged again.");
+                }
             }
             return Ok(if wrong > 0 { 3 } else { 0 });
         }

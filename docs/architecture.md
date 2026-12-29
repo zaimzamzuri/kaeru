@@ -33,6 +33,17 @@ After a sudden end the last two segments before the point are read again and com
 
 Files up to 4 MB are copied in groups of 64, with one flush of the notes for each group.
 
+## A backup
+
+It is a job like any other, so the queue, pauses, crashes, drives that go and full disks need nothing of their own. [Decision 6](decisions/0006-backups-of-our-own.md) shows what lies on the drive.
+
+1. `scan` compares every file with the list of the last date: path, size, time. What is the same is only a mark in a bitmap. A file with another name but the same number, size and time was renamed and is not copied.
+2. `run` copies the rest into `.kaeru\new`, reads every copy again and keeps its BLAKE3 sum. Only names without a rule about them count: `leave.rs` knows what stays out.
+3. `run/backup.rs` puts the date together: hard links for everything that did not change, older versions of what could not be read, a look whether all of it is there, the list, and then the two steps that make it count.
+4. `engine/backups.rs` starts what is due, and removes old dates as `keep.rs` says. A date that goes is renamed first, so half of one is never seen as a date.
+
+`estimate.rs` counts the files and copies some of them to the drive and back to measure it. A check reads a date and compares it with its list. What is damaged is noted in `backup.json`, and the next run copies it again.
+
 ## What was copied
 
 `platform::Watch` hears that the clipboard has changed, `engine/clips.rs` decides whether it is wanted, seals it and keeps it in `clips\clips.db`, a database of its own beside the notes. What is larger than 256 KB is a sealed file beside it. The list is in memory, so a search takes no time. [Decision 8](decisions/0008-what-was-copied.md) says who can read it.
@@ -56,4 +67,4 @@ One JSON value on each line. `{"id":1,"cmd":"jobs","args":{}}` gets `{"id":1,"ok
 
 ## When the service runs
 
-It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.
+It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. A backup that comes by itself keeps it running. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.

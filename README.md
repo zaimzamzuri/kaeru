@@ -3,13 +3,14 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
 - **Goes on after an interruption.** Every few seconds it makes sure that the data is really on the disk, and only then notes how far it is. After a crash it checks the end of what is there and goes on from that point.
 - **Never shows half a file.** A copy has a hidden name of its own until it is whole. What was there before stays untouched until then.
 - **Moves without risk.** An original is removed only after its copy was read again from the disk, compared, and has its final name.
+- **Keeps every version.** A backup is a folder for each date with ordinary files in it, readable on any computer without Kaeru. What did not change takes no room. Jump from date to date, find a file, and bring it back beside the one you have or where it was. Before the first one starts you see how many GB there are, how fast the drive really is and how long it takes.
 - **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
 - **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
 - **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
@@ -37,6 +38,9 @@ kaeru compare D:\models F:\backup\models --content
 kaeru duplicates D:\photos F:\ --from 10
 kaeru who F:\backup
 kaeru eject F: --pause
+kaeru backup estimate D:\work F:\Kaeru
+kaeru backup new D:\work F:\Kaeru --every 60
+kaeru backup restore 1 latest work\plan.docx --to D:\back
 ```
 
 `Kaeru.exe --background` starts without a window. *Start with Windows* and *Kaeru in Explorer's menu* ("Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both) are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes them out of Windows again and shows every folder that Kaeru has hidden.

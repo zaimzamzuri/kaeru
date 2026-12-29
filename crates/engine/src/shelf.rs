@@ -22,7 +22,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use platform::{Stamp, local, long, look};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -52,6 +52,9 @@ pub struct About {
     /// Dates that stay forever.
     #[serde(default)]
     pub pinned: Vec<String>,
+    /// The checksums of files that a check has found damaged on this drive. The next run copies them again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub damaged: Vec<String>,
 }
 
 /// The first line of a list.
@@ -596,6 +599,8 @@ pub struct Base {
     pub entries: Vec<Entry>,
     by_path: HashMap<String, u32>,
     by_key: HashMap<String, u32>,
+    /// What is on the drive with these checksums is not what it was.
+    pub damaged: HashSet<[u8; 32]>,
 }
 
 impl Base {
@@ -603,7 +608,7 @@ impl Base {
         let by_path = entries.iter().enumerate().map(|(n, e)| (small(&e.path), n as u32)).collect();
         let key = |(n, e): (usize, &Entry)| Some((e.key.clone().filter(|_| e.sum.is_some())?, n as u32));
         let by_key = entries.iter().enumerate().filter_map(key).collect();
-        Base { head, entries, by_path, by_key }
+        Base { head, entries, by_path, by_key, damaged: HashSet::new() }
     }
     pub fn find(&self, path: &str) -> Option<(usize, &Entry)> {
         self.by_path.get(&small(path)).map(|n| (*n as usize, &self.entries[*n as usize]))
@@ -611,7 +616,10 @@ impl Base {
     /// The same file under another name, as far as its key, its size and its time tell.
     pub fn renamed(&self, key: &str, stamp: &Stamp) -> Option<&Entry> {
         let entry = &self.entries[*self.by_key.get(key)? as usize];
-        entry.stamp().same_content(stamp, false).then_some(entry)
+        (entry.stamp().same_content(stamp, false) && self.is_sound(entry)).then_some(entry)
+    }
+    pub fn is_sound(&self, entry: &Entry) -> bool {
+        entry.sum.is_some_and(|sum| !self.damaged.contains(&sum))
     }
     pub fn knows_keys(&self) -> bool {
         !self.by_key.is_empty()

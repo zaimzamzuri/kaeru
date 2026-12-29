@@ -4,6 +4,7 @@
 mod backup;
 
 use crate::breaks;
+use crate::check::{hex, unhex};
 use crate::copy::{self, BLOCK, Buffers, Control, Flow, SEGMENT, Side, Sum, Task, Trouble, Wish};
 use crate::leave::Leave;
 use crate::model::*;

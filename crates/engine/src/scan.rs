@@ -199,7 +199,7 @@ impl<'a> Scan<'a> {
         let mut item = Self::item(root, path, ItemKind::File, stamp);
         let Some(against) = self.against.as_mut() else { return Ok(()) };
         if let Some(base) = against.base {
-            let old = base.find(&full).filter(|(_, e)| e.sum.is_some() && e.stamp().same_content(&stamp, false));
+            let old = base.find(&full).filter(|(_, e)| base.is_sound(e) && e.stamp().same_content(&stamp, false));
             if let Some((line, old)) = old
                 && (old.path == full && old.old.is_none() && old.note.is_none())
                 && (old.created == stamp.created && looks_alike(old.attributes, stamp.attributes))

@@ -75,7 +75,9 @@ impl Runner<'_> {
         let sources: Vec<Source> =
             (self.job.roots.iter()).map(|r| Source { name: r.name.clone(), path: r.from.shown() }).collect();
         let plan = &self.job.plan;
-        match shelf.about().map_err(bad)? {
+        let about = shelf.about().map_err(bad)?;
+        let damaged = about.as_ref().map_or(Vec::new(), |a| a.damaged.clone());
+        match about {
             Some(about) if about.token != plan.token => {
                 return Err(End::Broken(format!("Another backup is in {}.", shelf.folder.display())));
             }
@@ -85,7 +87,16 @@ impl Runner<'_> {
                 let (made, pinned) = about.map_or((plan.at, Vec::new()), |a| (a.made, a.pinned));
                 let (token, name, computer) = (plan.token.clone(), plan.name.clone(), platform::computer());
                 shelf
-                    .set_about(&About { kaeru: 0, token, name, computer, sources: sources.clone(), made, pinned })
+                    .set_about(&About {
+                        kaeru: 0,
+                        token,
+                        name,
+                        computer,
+                        sources: sources.clone(),
+                        made,
+                        pinned,
+                        damaged: damaged.clone(),
+                    })
                     .map_err(bad)?;
             }
         }
@@ -122,6 +133,9 @@ impl Runner<'_> {
             self.job.plan.date = base.as_ref().map_or(String::new(), |b| b.head.date.clone());
             self.job.plan.at = crate::store::now();
             self.store.set_plan(self.job.id, &self.job.plan)?;
+        }
+        if let Some(base) = &mut base {
+            base.damaged = damaged.iter().filter_map(|sum| unhex(sum)).collect();
         }
         self.shelf = Some(Shelving { shelf, base: base.map(Arc::new) });
         Ok(true)
@@ -344,6 +358,15 @@ impl Runner<'_> {
         breaks::here("list written");
         shelf.publish(&head.date).map_err(|e| self.no_shelf(&e))?;
         breaks::here("date listed");
+        // What was damaged is there once more.
+        if base.as_ref().is_some_and(|b| !b.damaged.is_empty()) {
+            let again: HashSet<String> =
+                items.iter().filter(|i| i.state == ItemState::Done).filter_map(|i| i.sum).map(|s| hex(&s)).collect();
+            if let Ok(Some(mut about)) = shelf.about() {
+                about.damaged.retain(|d| !again.contains(d));
+                shelf.set_about(&about).map_err(|e| self.no_shelf(&e))?;
+            }
+        }
         self.job.plan.made = head.date;
         self.store.set_plan(self.job.id, &self.job.plan)?;
         Ok(true)

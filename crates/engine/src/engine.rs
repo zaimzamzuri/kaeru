@@ -582,6 +582,7 @@ impl Engine {
             let work = move || {
                 platform::stay_awake(true);
                 check.run();
+                me.learn(&check);
                 platform::stay_awake(false);
                 me.tell_check(&check);
                 me.wake();

@@ -2,16 +2,17 @@
 export type State =
   | "queued" | "scanning" | "running" | "stopping" | "paused" | "waiting_device" | "waiting_space" | "waiting_answer"
   | "completed" | "problems" | "cancelled" | "failed";
-export type Work = "copy" | "move";
+export type Work = "copy" | "move" | "backup" | "restore";
 export type IfExists = "ask" | "skip" | "replace" | "newer" | "both";
 export type Count = { files: number; bytes: number };
 export type Tally = Record<"all" | "left" | "done" | "same" | "skipped" | "question" | "busy" | "failed", Count>;
 export type Options = { if_exists: IfExists; verify: boolean; limit: number; online: boolean };
-export type Now = { name: string; size: number; at: number; phase: "looking" | "copying" | "checking" };
+export type Now = { name: string; size: number; at: number; phase: "looking" | "copying" | "checking" | "arranging" };
 export type Job = {
   id: number; work: Work; state: State; reason: string; names: string[]; sources: string[]; target: string; target_drive: string;
   options: Options; created: number; started: number | null; finished: number | null; scanned: boolean; tally: Tally; settled: number;
   now: Now | null; speed: number; average: number; left: number | null; active: number; kept: number; line: number[];
+  backup: number | null; date: string;
 };
 export type Item = {
   id: number; name: string; size: number; modified: number; there: { size: number; modified: number } | null;
@@ -31,13 +32,32 @@ export type ClipWishes = {
 export type HideWishes = { start: boolean; lock: boolean; ends: boolean; idle: number };
 export type HiddenFolder = { id: number; path: string; drive: string; is: "hidden" | "shown" | "away" | "gone" | "another" };
 export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean; clipboard: ClipWishes; hide: HideWishes };
-export type System = { autostart: boolean; menu: boolean; version: string; data: string; keys_wrong: string | null };
+export type System = { autostart: boolean; menu: boolean; version: string; data: string; keys_wrong: string | null; folders: string[] };
+/** How many of the newest dates of each kind stay. Null: all of them. */
+export type Keep = { latest: number; hours: number | null; days: number | null; weeks: number | null; months: number | null };
+export type BackupWishes = { every: number; keep: Keep; leave_out: string[]; limit: number; online: boolean };
+export type BackupDate = {
+  date: string; at: number; files: number; bytes: number; new_files: number; new_bytes: number; gone: number; missed: number; pinned: boolean;
+};
+export type Backup = {
+  id: number; name: string; sources: { name: string; path: string; here: boolean }[]; folder: string; drive: string; here: boolean;
+  same_disk: boolean; free: number | null; wishes: BackupWishes; created: number; tried: number | null; done: number | null; problem: string;
+  dates: BackupDate[]; next: number | null; job: Job | null; tidying: boolean;
+};
+export type Seen = {
+  name: string; path: string; folder: boolean; files: number; size: number; modified: number; missing: boolean; text: string | null; old: string | null;
+};
+export type Estimate = {
+  id: number; state: "counting" | "measuring" | "done" | "stopped" | "failed"; reason: string; files: number; bytes: number; new_files: number;
+  new_bytes: number; online: number; unread: number; drive: string; free: number | null; fits: boolean; same_disk: boolean; speed: number | null;
+  each: number | null; time: number | null;
+};
 export type Plan = {
   target_drive: string; free: number | null; same_drive: boolean; one_hard_disk: boolean; hard_disk: boolean; usb: boolean;
 };
 export type FoundKind = "sum" | "match" | "wrong" | "missing" | "unread" | "same" | "different" | "only_first" | "only_second";
 export type Check = {
-  id: number; what: "files" | "folders" | "twins"; places?: string[]; twins?: { groups: number; extra: number; bytes: number }; files?: string[]; sum?: string; first?: string; second?: string; content?: boolean;
+  id: number; what: "files" | "folders" | "twins" | "backup"; folder?: string; date?: string; places?: string[]; twins?: { groups: number; extra: number; bytes: number }; files?: string[]; sum?: string; first?: string; second?: string; content?: boolean;
   state: "queued" | "looking" | "running" | "stopped" | "done" | "failed"; reason: string; all: Count; done: Count; now: string | null;
   speed: number; remaining: number | null; active: number; counts: Partial<Record<FoundKind, number>>; promised: number; unmet: number;
   finished: number | null;
@@ -65,6 +85,7 @@ export type Ejected =
 export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
   | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
+  | { event: "backup"; backup: Backup } | { event: "backup_gone"; id: number } | { event: "estimate"; estimate: Estimate }
   | { event: "clips" } | { event: "hidden" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "keys"; wrong: string | null } | { event: "quick" } | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

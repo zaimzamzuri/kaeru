@@ -85,8 +85,12 @@ fn start_command(program: &Path) -> String {
 }
 
 #[tauri::command]
-fn system(home: State<'_, Home>, quick: State<'_, Arc<Quick>>) -> Result<Value, String> {
+fn system(app: AppHandle, home: State<'_, Home>, quick: State<'_, Arc<Quick>>) -> Result<Value, String> {
     let ours = start_command(&this_program()?);
+    // What most people want in a backup.
+    let of = app.path();
+    let folders = [of.document_dir(), of.desktop_dir(), of.picture_dir(), of.video_dir(), of.download_dir()];
+    let folders: Vec<PathBuf> = folders.into_iter().flatten().filter(|f| f.is_dir()).collect();
     Ok(json!({
         "autostart": platform::autostarts(platform::RUN, NAME).is_some_and(|c| c == ours),
         "menu": platform::has_menu(platform::CLASSES, platform::FOLDERS, PASTE)
@@ -95,6 +99,7 @@ fn system(home: State<'_, Home>, quick: State<'_, Arc<Quick>>) -> Result<Value, 
         "version": engine::VERSION,
         "data": home.data,
         "keys_wrong": quick.wrong(),
+        "folders": folders,
     }))
 }
 
@@ -119,7 +124,13 @@ fn first_page(shell: State<'_, Arc<Shell>>) -> Option<String> {
 }
 
 #[tauri::command]
-fn set_system(home: State<'_, Home>, quick: State<'_, Arc<Quick>>, name: String, on: bool) -> Result<Value, String> {
+fn set_system(
+    app: AppHandle,
+    home: State<'_, Home>,
+    quick: State<'_, Arc<Quick>>,
+    name: String,
+    on: bool,
+) -> Result<Value, String> {
     let program = this_program()?;
     match name.as_str() {
         "autostart" => platform::autostart(platform::RUN, NAME, on.then(|| start_command(&program)).as_deref()),
@@ -127,7 +138,7 @@ fn set_system(home: State<'_, Home>, quick: State<'_, Arc<Quick>>, name: String,
         _ => return Err(format!("Kaeru does not know \"{name}\".")),
     }
     .map_err(|e| e.to_string())?;
-    system(home, quick)
+    system(app, home, quick)
 }
 
 #[tauri::command]

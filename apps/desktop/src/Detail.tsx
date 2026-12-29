@@ -59,21 +59,21 @@ export function Detail({ job, attempt, back, look }: { job: Job; attempt: Try; b
   return (
     <div className="page">
       <header className="top">
-        <button className="icon" aria-label="Back to all transfers" onClick={back}><ArrowLeft size={19} /></button>
+        <button className="icon" aria-label="Back" onClick={back}><ArrowLeft size={19} /></button>
         <h1>{names(job.names)}</h1>
         <button onClick={() => attempt(() => openFolder(job.target))}><FolderOpen size={17} />Open the folder</button>
       </header>
       <Big job={job} attempt={attempt} />
       <ul className="tiles">
-        {([[done, job.work === "move" ? "moved" : "copied"], [same, "there already"], [skipped, "left out"], [busy, "in use"], [failed, "failed"]] as const)
+        {([[done, { copy: "copied", move: "moved", backup: "backed up", restore: "restored" }[job.work]], [same, job.work === "backup" ? "not changed" : "there already"], [skipped, "left out"], [busy, "in use"], [failed, "failed"]] as const)
           .filter(([c]) => c.files > 0)
           .map(([c, text]) => <li key={text} className={text === "failed" || text === "in use" ? "bad" : ""}><b>{c.files.toLocaleString()}</b>{text}<small>{size(c.bytes)}</small></li>)}
       </ul>
       {taken.length > 0 && <Taken job={job} items={taken} attempt={attempt} />}
       {bad.length > 0 && (
         <section>
-          <h3>Not copied<span>{failed.files + busy.files + skipped.files}</span>
-            {cloud.length > 0 && isOver(state) && <button className="quiet" onClick={() => attempt(() => ask("retry", { id, online: true }))}><CloudDownload size={15} />Download {files(cloud.length)} and copy</button>}
+          <h3>{{ copy: "Not copied", move: "Not moved", backup: "Not backed up", restore: "Not restored" }[job.work]}<span>{failed.files + busy.files + skipped.files}</span>
+            {cloud.length > 0 && isOver(state) && job.work !== "backup" && <button className="quiet" onClick={() => attempt(() => ask("retry", { id, online: true }))}><CloudDownload size={15} />Download {files(cloud.length)} and copy</button>}
             {held.length > 0 && <button className="quiet" onClick={() => look(held)}><SearchCheck size={15} />Who uses {held.length === 1 ? "it" : "them"}?</button>}
           </h3>
           <ul className="card files">{bad.map((i) => <li key={i.id}><b title={i.name}>{i.name}</b><small title={i.detail ?? undefined}>{i.text ?? "You chose to keep what was there."}</small></li>)}</ul>

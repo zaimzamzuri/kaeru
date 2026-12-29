@@ -1,4 +1,4 @@
-import type { Check, Drive, Ejected, HiddenFolder, Holder, Job, State, Who } from "./types";
+import type { Backup, Check, Drive, Ejected, HiddenFolder, Holder, Job, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -34,7 +34,7 @@ export function part(job: Job): number | null {
 }
 export const percent = (p: number) => `${Math.floor(p * 100)} %`;
 
-export const checkNames = (c: Check) => (c.what === "folders" ? `${leaf(c.first!)} and ${leaf(c.second!)}` : names((c.places ?? c.files!).map(leaf)));
+export const checkNames = (c: Check) => (c.what === "backup" ? `${leaf(c.folder!)}, ${c.date}` : c.what === "folders" ? `${leaf(c.first!)} and ${leaf(c.second!)}` : names((c.places ?? c.files!).map(leaf)));
 
 /** What a check says, in a few words. */
 export function verdict(c: Check): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
@@ -53,6 +53,12 @@ export function verdict(c: Check): { mood: "happy" | "asks" | "awake" | "asleep"
     const { extra, bytes } = c.twins;
     if (extra === 0) return said("happy", "No file is there twice", took);
     return said("awake", `Duplicates take ${size(bytes)}`, `${files(extra)} ${extra === 1 ? "has" : "have"} the same content as another one${took && `, ${took}`}`);
+  }
+  if (c.what === "backup") {
+    const bad = n("wrong") + n("missing") + n("unread");
+    return bad === 0
+      ? said("happy", `All ${files(c.all.files)} are as they were written`, took)
+      : said("asks", `${files(bad)} ${bad === 1 ? "is" : "are"} not as ${bad === 1 ? "it was" : "they were"} written`, "The next backup copies what is damaged again");
   }
   if (c.what === "folders") {
     const other = n("different") + n("only_first") + n("only_second") + n("unread") + n("missing");
@@ -114,17 +120,17 @@ export const isAtWork = (s: State) => s === "scanning" || s === "running" || s =
 export const needsYou = (j: Job) => j.state === "waiting_answer" || j.state === "failed" || j.state === "problems";
 
 export function stateText(job: Job): string {
-  const move = job.work === "move";
+  const does = { copy: ["Copying", "Copied"], move: ["Moving", "Moved"], backup: ["Backing up", "Backed up"], restore: ["Restoring", "Restored"] }[job.work];
   switch (job.state) {
     case "queued": return "Waits for its turn";
-    case "scanning": return "Looks at the files";
-    case "running": return job.now?.phase === "checking" ? "Checks the copy" : move ? "Moving" : "Copying";
+    case "scanning": return job.work === "backup" ? "Looks for what has changed" : "Looks at the files";
+    case "running": return job.now?.phase === "arranging" ? "Puts the new date together" : job.now?.phase === "checking" ? "Checks the copy" : does[0];
     case "stopping": return "Stopping";
     case "paused": return "Paused";
     case "waiting_device": return "Waits for the drive";
     case "waiting_space": return "Waits for room";
     case "waiting_answer": return "Needs your answer";
-    case "completed": return move ? "Moved" : "Copied";
+    case "completed": return does[1];
     case "problems": return "Finished with problems";
     case "cancelled": return "Cancelled";
     case "failed": return "Failed";
@@ -140,3 +146,42 @@ export function keyName(code: string): string | null {
 /** `E:` or `\\server\share`. */
 export const drive = (path: string) => path.match(/^([a-z]:|\\\\[^\\]+\\[^\\]+)/i)?.[1] ?? path;
 export const leaf = (path: string) => path.replace(/\\+$/, "").split("\\").at(-1) || path;
+
+/** The day of a date, as people say it. */
+export function day(at: number, now = Date.now()): string {
+  const start = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  const ago = Math.round((start(now) - start(at)) / 86_400_000);
+  if (ago === 0) return "Today";
+  if (ago === 1) return "Yesterday";
+  return new Date(at).toLocaleDateString(undefined, ago > 300 ? { day: "numeric", month: "short", year: "numeric" } : { weekday: "short", day: "numeric", month: "short" });
+}
+export const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
+export const long = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+
+export const EVERY: [number, string][] = [[0, "Only when I say so"], [15, "Every 15 minutes"], [30, "Every 30 minutes"], [60, "Every hour"], [180, "Every 3 hours"], [360, "Every 6 hours"], [1440, "Every day"], [10_080, "Every week"]];
+export const every = (n: number) => EVERY.find(([m]) => m === n)?.[1] ?? `Every ${n.toLocaleString()} minutes`;
+
+/** How a backup is doing. It never says that something is safe while it is not. */
+export function backupSays(b: Backup, job: Job | null): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
+  const last = b.done !== null && b.dates.length > 0 ? `Last backup ${day(b.done).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(b.done)}` : "";
+  const said = (mood: "happy" | "asks" | "awake" | "asleep", title: string, about = last) => ({ mood, title, about });
+  if (job && !isOver(job.state)) {
+    if (job.state === "waiting_device") return said("asleep", `Waits for ${b.drive}`);
+    if (job.state === "waiting_space") return said("asks", `${b.drive} is full`, job.reason);
+    return said(isAtWork(job.state) ? "awake" : "asleep", stateText(job));
+  }
+  if (b.tidying) return said("awake", "Removes old dates");
+  if (job?.state === "problems") {
+    const n = job.tally.failed.files + job.tally.busy.files;
+    return said("asks", `${files(n)} could not be backed up`, "Of these, the last version that could be read is kept.");
+  }
+  if (job?.state === "failed" || b.problem) return said("asks", "The last backup did not work", b.problem || job!.reason);
+  if (!last) return said("asleep", b.here ? "No backup yet" : `${b.drive} is not connected`, b.here ? "" : "No backup yet");
+  if (!b.here) return said("asleep", `${b.drive} is not connected`);
+  const missed = b.dates[0].missed;
+  if (missed > 0) return said("happy", last, `${files(missed)} not in it: only in the cloud, or never readable`);
+  return said("happy", last, b.next !== null ? `The next one ${b.next <= Date.now() ? "soon" : `${day(b.next).toLowerCase() === "today" ? "" : `${day(b.next)} `}at ${clock(b.next)}`}` : b.sources.length > 0 ? every(0) : "From another computer, for restoring");
+}
+
+/** What an estimate says about the time, in the words of somebody who waits. */
+export const lasts = (ms: number) => (ms < 60_000 ? "Less than a minute" : `About ${ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : time(Math.round(ms / 60_000) * 60_000)}`);
