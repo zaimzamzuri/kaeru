@@ -50,11 +50,11 @@ function One({ backup, job, attempt, open }: { backup: Backup; job: Job | null; 
 }
 
 /** Backups come by themselves only while Kaeru runs, so it says so where it matters. */
-export function Awake({ attempt }: { attempt: Try }) {
+export function Awake({ attempt, what = "Backups come by themselves" }: { attempt: Try; what?: string }) {
   const [starts, setStarts] = useState(true);
   useEffect(() => void system().then((s) => setStarts(s.autostart), () => {}), []);
   if (starts) return null;
-  return <div className="notice line-up"><span>Backups come by themselves only while Kaeru runs.</span><button onClick={() => attempt(async () => setStarts((await setSystem("autostart", true)).autostart))}>Start Kaeru with Windows</button></div>;
+  return <div className="notice line-up"><span>{what} only while Kaeru runs.</span><button onClick={() => attempt(async () => setStarts((await setSystem("autostart", true)).autostart))}>Start Kaeru with Windows</button></div>;
 }
 
 export function Backups({ backups, jobs, attempt, open, fresh }: { backups: Backup[]; jobs: Map<number, Job>; attempt: Try; open: (id: number) => void; fresh: () => void }) {

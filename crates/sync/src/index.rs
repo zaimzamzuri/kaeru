@@ -274,7 +274,10 @@ impl Index {
     /// What the user can change about it.
     pub fn set_device(&self, d: &Device) -> Result<()> {
         self.with(|db| {
-            db.execute("UPDATE device SET name=?2, fixed=?3, paused=?4 WHERE n=?1", params![d.n, d.name, d.fixed, d.paused])
+            db.execute(
+                "UPDATE device SET name=?2, fixed=?3, paused=?4 WHERE n=?1",
+                params![d.n, d.name, d.fixed, d.paused],
+            )
         })
         .map(drop)
     }

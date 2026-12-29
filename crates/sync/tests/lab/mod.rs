@@ -197,9 +197,17 @@ pub fn all_same(pcs: &[&Pc]) -> BTreeMap<String, String> {
             told = true;
             for pc in pcs {
                 let s = pc.share();
-                let line = pc.view()["devices"].as_array().unwrap().iter().map(|d| d["connected"].to_string()).collect::<Vec<_>>();
+                let line = pc.view()["devices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|d| d["connected"].to_string())
+                    .collect::<Vec<_>>();
                 let why = pc.call("share_problems", json!({ "id": s["id"] }));
-                eprintln!("slow: {} {} {} get {} send {} small {} {line:?} {why}", pc.name, s["state"], s["why"], s["get"], s["send"], s["small"]);
+                eprintln!(
+                    "slow: {} {} {} get {} send {} small {} {line:?} {why}",
+                    pc.name, s["state"], s["why"], s["get"], s["send"], s["small"]
+                );
             }
         }
         std::thread::sleep(Duration::from_millis(80));

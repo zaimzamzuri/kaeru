@@ -4,6 +4,7 @@ mod backup;
 mod bench;
 mod check;
 mod show;
+mod sync;
 mod who;
 
 use link::{Client, Home};
@@ -27,6 +28,7 @@ const HELP: &str = r"Kaeru copies large files so that a copy goes on after a cra
   kaeru answer JOB skip | replace | newer | both
                                  what to do with names that are there already
   kaeru backup                   all backups. kaeru backup help shows how to make them and how to restore
+  kaeru sync                     folders that stay the same on your computers. kaeru sync help shows how
 
   kaeru hash FILE... [--sum SUM] [--blake3]
                                  the SHA-256 of files and folders, or whether they have this SHA-256 or BLAKE3.
@@ -82,10 +84,36 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 9] =
-    ["--every", "--from", "--if-exists", "--leave-out", "--limit", "--name", "--size", "--sum", "--to"];
-const ALONE: [&str; 8] =
-    ["--verify", "--online", "--detach", "--json", "--blake3", "--content", "--pause", "--original"];
+const WITH_VALUE: [&str; 15] = [
+    "--every",
+    "--from",
+    "--if-exists",
+    "--leave-out",
+    "--limit",
+    "--name",
+    "--size",
+    "--sum",
+    "--to",
+    "--way",
+    "--keep",
+    "--with",
+    "--port",
+    "--up",
+    "--down",
+];
+const ALONE: [&str; 11] = [
+    "--verify",
+    "--online",
+    "--detach",
+    "--json",
+    "--blake3",
+    "--content",
+    "--pause",
+    "--original",
+    "--anyway",
+    "--hidden",
+    "--found",
+];
 
 impl Words {
     fn read(mut args: impl Iterator<Item = String>) -> std::result::Result<Words, String> {
@@ -146,6 +174,10 @@ fn main() -> ExitCode {
                 print!("{}", backup::HELP);
                 return Ok(0);
             }
+            if command == "sync" && words.plain.first().is_some_and(|w| w == "help") {
+                print!("{}", sync::HELP);
+                return Ok(0);
+            }
             if command == "bench" {
                 return bench::run(&words.plain, words.value("--size"), words.has("--json"));
             }
@@ -203,9 +235,9 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
             println!("{value}")
         }
     };
-    const KNOWN: [&str; 19] = [
+    const KNOWN: [&str; 20] = [
         "copy", "move", "paste", "list", "show", "watch", "pause", "resume", "cancel", "retry", "again", "first",
-        "forget", "limit", "answer", "quit", "drives", "eject", "backup",
+        "forget", "limit", "answer", "quit", "drives", "eject", "backup", "sync",
     ];
     if !KNOWN.contains(&command) {
         return usage(format!("Kaeru does not know \"{command}\"."));
@@ -238,6 +270,7 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
     }
     match command {
         "backup" => return backup::run(&client, &mut events, words).await,
+        "sync" => return sync::run(&client, &mut events, words).await,
         "list" => {
             let jobs = client.call("jobs", json!({})).await?;
             say(&jobs);

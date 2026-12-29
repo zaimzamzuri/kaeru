@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { backupSays, day, drive, ejectSays, every, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, size, time, verdict, whoSays } from "./format";
-import type { Backup, Check, HiddenFolder, Holder, Job, Who } from "./types";
+import { asCode, backupSays, day, drive, ejectSays, every, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, time, verdict, whoSays } from "./format";
+import type { Backup, Check, HiddenFolder, Holder, Job, Share, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
   expect([0, 999, 1024, 3 * 2 ** 29, 150 * 2 ** 30].map(size)).toEqual(["0 B", "999 B", "1.0 KB", "1.5 GB", "150 GB"]);
@@ -77,4 +77,17 @@ test("dates and waiting as people say it", () => {
   expect([day(noon, noon), day(new Date(2026, 11, 28, 23, 59).getTime(), noon)]).toEqual(["Today", "Yesterday"]);
   expect([every(60), every(45)]).toEqual(["Every hour", "Every 45 minutes"]);
   expect([20_000, 600_000, 7_260_000, 273_600_000].map(lasts)).toEqual(["Less than a minute", "About 10 min", "About 2 h 01 min", "About 3 days 4 h"]);
+});
+
+test("a shared folder says with whom it is the same", () => {
+  const partner = (name: string, more: object = {}) => ({ id: 1, name, connected: true, taken: true, needs: { files: 0, bytes: 0 }, ...more });
+  const none = { files: 0, bytes: 0 };
+  const s = (more: object = {}) => ({ state: "same", why: "", here: { files: 3, bytes: 300 }, get: none, send: none, reading: { files: 0, bytes: 0, of: 0 }, partners: [partner("Desk"), partner("Laptop")], problems: 0, same: null, ...more }) as unknown as Share;
+  expect(shareSays(s())).toMatchObject({ mood: "happy", title: "The same as on Desk and Laptop", about: "" });
+  expect(shareSays(s({ partners: [partner("Desk"), partner("Laptop", { connected: false })] }))).toMatchObject({ title: "The same as on Desk", about: "Laptop is away and will catch up" });
+  expect([shareSays(s({ state: "missing", why: "E: is away" })), shareSays(s({ state: "trouble", problems: 1 })).title]).toEqual([{ mood: "asks", title: "The folder is not there", about: "E: is away" }, "1 file not in step"]);
+  expect([shareSays(s({ state: "busy", get: { files: 1, bytes: 1 } })).title, shareSays(s({ state: "busy", send: { files: 1, bytes: 1 } })).title]).toEqual(["Fetches", "Sends"]);
+  // Never whole before it is.
+  expect([sharePart(s()), sharePart(s({ state: "busy", get: { files: 1, bytes: 100 } })), sharePart(s({ state: "busy", get: { files: 1, bytes: 0 } })), sharePart(s({ state: "looking", reading: { files: 1, bytes: 5, of: 10 } }))]).toEqual([null, 0.75, 0.999, 0.5]);
+  expect([asCode("k7qf 2m9x-tr4h99"), asCode("k7qf2"), asCode("")]).toEqual(["K7QF-2M9X-TR4H", "K7QF-2", ""]);
 });

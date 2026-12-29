@@ -267,3 +267,74 @@ fn a_backup_and_back_again() {
     said(&["backup", "fly"], 2);
     assert!(said(&["backup", "help"], 0).contains("kaeru backup restore"));
 }
+
+/// Two services, each with notes of its own, that only listen on 127.0.0.1.
+#[test]
+fn two_computers_by_command() {
+    let (a, b) = (Place::new(), Place::new());
+    let kaeru = |place: &Place, words: &[&str]| -> (String, i32) {
+        let out = place.command(words).env("KAERU_LISTEN", "127.0.0.1:0").output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        (text.into_owned(), out.status.code().unwrap_or(-1))
+    };
+    let view = |place: &Place| -> Value { serde_json::from_str(&kaeru(place, &["sync", "--json"]).0).unwrap() };
+    let until = |place: &Place, what: &str, good: &dyn Fn(&Value) -> bool| {
+        let began = Instant::now();
+        while !good(&view(place)) {
+            assert!(began.elapsed() < Duration::from_secs(20), "{what}: {:#}", view(place));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    assert!(kaeru(&a, &["sync"]).0.contains("Switched off"));
+    assert!(kaeru(&a, &["sync", "code"]).0.contains("Switch on"));
+    for (place, name) in [(&a, "Desk"), (&b, "Laptop")] {
+        assert_eq!(kaeru(place, &["sync", "on"]).1, 0);
+        assert_eq!(kaeru(place, &["sync", "set", "--name", name]).1, 0);
+    }
+    until(&a, "it listens", &|v| v["listening"] == true);
+    let at = view(&a)["addresses"][0].as_str().unwrap().to_string();
+    let mut shows = a.command(&["sync", "code", "--json"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    until(&a, "a code", &|v| v["code"] != "");
+    let code = view(&a)["code"].as_str().unwrap().to_string();
+    let parts: Vec<&str> = code.split('-').collect();
+    let (said, how) = kaeru(&b, &["sync", "pair", parts[0], parts[1], parts[2], &at]);
+    assert!(said.contains("Connected with Desk") && how == 0, "{said}");
+    assert!(shows.wait().unwrap().success());
+    until(&a, "the line", &|v| v["devices"][0]["connected"] == true);
+
+    std::fs::write(a.at("from/one.txt"), "one").unwrap();
+    std::fs::write(b.at("to/two.txt"), "two").unwrap();
+    let (said, how) =
+        kaeru(&a, &["sync", "share", "from", "laptop", "--name", "Work", "--keep", "7", "--leave-out", "x*"]);
+    assert_eq!((said.contains("Offered"), how), (true, 0), "{said}");
+    until(&b, "an offer", &|v| v["offers"][0]["label"] == "Work");
+    assert!(kaeru(&b, &["sync", "take", "2", "to"]).0.contains("no offer"));
+    let (said, how) = kaeru(&b, &["sync", "take", "1", "to"]);
+    assert_eq!((said.contains("Taken"), how), (true, 0), "{said}");
+    until(&b, "the forecast", &|v| v["shares"][0]["state"] == "ready" && v["shares"][0]["left_ms"].is_i64());
+    let said = kaeru(&b, &["sync"]).0;
+    for words in ["3 B in 1 file to fetch", "3 B in 1 file to send", "about 1 s", "kaeru sync start 1 begins"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert_eq!(kaeru(&b, &["sync", "start", "work"]).1, 0);
+    assert_eq!(kaeru(&b, &["sync", "wait", "Work"]), ("the same everywhere\n".to_string(), 0));
+    until(&a, "the same", &|v| v["shares"][0]["state"] == "same");
+    assert_eq!(std::fs::read_to_string(a.at("from/two.txt")).unwrap(), "two");
+    assert_eq!(std::fs::read_to_string(b.at("to/one.txt")).unwrap(), "one");
+    assert_eq!(view(&a)["shares"][0]["days"], 7);
+    // The service stays although nobody is connected to it, because files can change at any time.
+    std::fs::write(a.at("from/three.txt"), "three").unwrap();
+    let began = Instant::now();
+    while std::fs::read_to_string(b.at("to/three.txt")).unwrap_or_default() != "three" {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(kaeru(&a, &["sync", "problems", "1"]).0.contains("Everything works"));
+    assert_eq!(kaeru(&a, &["sync", "set", "Work", "--way", "sideways"]).1, 2);
+    assert_eq!(kaeru(&a, &["sync", "stop", "Work"]).1, 0);
+    assert!(a.at("from/two.txt").exists() && !a.at("from/.kaeru/folder.json").exists());
+    assert_eq!(kaeru(&b, &["sync", "forget", "desk"]).1, 0);
+    for place in [&a, &b] {
+        kaeru(place, &["quit"]);
+    }
+}

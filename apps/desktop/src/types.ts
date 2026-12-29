@@ -76,6 +76,28 @@ export type Who = {
   id: number; paths: string[]; state: "looking" | "done" | "stopped" | "failed"; reason: string; looked: number; now: string | null;
   hidden: number; holders: Holder[];
 };
+/** Both ways, only from here to the others, or only from them to here. */
+export type SyncWay = "both" | "send" | "take";
+export type Partner = {
+  id: number; name: string; connected: boolean; taken: boolean; started: boolean; paused: boolean; looked: boolean; way: SyncWay; needs: Count;
+};
+export type Share = {
+  id: number; folder: string; label: string; path: string; way: SyncWay; leave_out: string[]; days: number; paused: boolean; started: boolean;
+  looked: boolean; state: "off" | "paused" | "missing" | "looking" | "waiting" | "comparing" | "ready" | "busy" | "same" | "trouble"; why: string;
+  here: Count; get: Count; send: Count; small: number; gone: number; old: number; conflicts: number; now: string; down: number; up: number;
+  fetched: number; given: number; left_ms: number | null; reading: { files: number; bytes: number; of: number }; problems: number;
+  partners: Partner[]; same: number | null; kept: string;
+};
+/** Another computer. `at` is where it was the last time, `fixed` where the user says it is. */
+export type Device = {
+  id: number; name: string; mark: string; connected: boolean; paused: boolean; at: string; fixed: string; seen: number | null; speed: number;
+};
+export type Offer = { device: number; name: string; folder: string; label: string; files: number; bytes: number; known: boolean };
+export type SyncWishes = { name: string; port: number; find: boolean; up: number; down: number; minutes: number; quiet: number };
+export type Sync = SyncWishes & {
+  on: boolean; listening: boolean; why: string; addresses: string[]; mark: string; code: string; code_seconds: number;
+  devices: Device[]; shares: Share[]; offers: Offer[];
+};
 export type Drive = {
   id: string; root: string; label: string; format: string; kind: string; spins: boolean | null; usb: boolean; size: number; free: number;
   device: { id: string; name: string } | null; jobs: number[];
@@ -86,6 +108,7 @@ export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
   | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
   | { event: "backup"; backup: Backup } | { event: "backup_gone"; id: number } | { event: "estimate"; estimate: Estimate }
+  | { event: "sync"; sync: Sync }
   | { event: "clips" } | { event: "hidden" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "keys"; wrong: string | null } | { event: "quick" } | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

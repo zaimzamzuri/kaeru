@@ -6,6 +6,7 @@ use snow::StatelessTransportState;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The most that fits into one sealed piece.
 const PIECE: usize = 65_535 - SEAL;
@@ -84,6 +85,11 @@ impl Sender {
         let _ = self.tcp.shutdown(Shutdown::Both);
     }
 
+    /// Windows keeps such limits for each handle, so both ends of a line have to be told, and not a copy of one of them.
+    pub fn lost_after(&self, time: Duration) -> io::Result<()> {
+        self.tcp.set_write_timeout(Some(time))
+    }
+
     /// For somebody who wants to end the line while another one writes.
     pub fn handle(&self) -> io::Result<TcpStream> {
         self.tcp.try_clone()
@@ -91,6 +97,10 @@ impl Sender {
 }
 
 impl Receiver {
+    pub fn lost_after(&self, time: Duration) -> io::Result<()> {
+        self.tcp.get_ref().set_read_timeout(Some(time))
+    }
+
     fn fill(&mut self) -> io::Result<()> {
         let mut size = [0; 2];
         self.tcp.read_exact(&mut size)?;

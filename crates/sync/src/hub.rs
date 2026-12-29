@@ -46,7 +46,7 @@ const MOST_FOLDERS: usize = 1000;
 /// A drive on a cable is not listened to, because then Windows would not let go of it. It is looked at this often.
 const CABLE: Duration = Duration::from_secs(600);
 /// What a small file costs next to its bytes. It is corrected while files are coming.
-const EACH: f64 = 0.0012;
+const EACH: f64 = 0.0017;
 const EACH_SPINNING: f64 = 0.012;
 const SPINNING: f64 = 110e6;
 
@@ -195,7 +195,6 @@ pub struct DeviceView {
     pub fixed: String,
     pub seen: Option<i64>,
     pub speed: u64,
-    pub why: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -409,6 +408,7 @@ impl Hub {
         };
         done?;
         i.changed();
+        i.wake();
         value(i.view()?)
     }
 }
@@ -500,7 +500,7 @@ impl Inner {
             let mut kick = self
                 .kick
                 .1
-                .wait_timeout_while(kick, Duration::from_millis(500), |k| !*k)
+                .wait_timeout_while(kick, Duration::from_millis(if on { 500 } else { 10_000 }), |k| !*k)
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
             *kick = false;
@@ -671,9 +671,9 @@ impl Inner {
     /// Stays as long as the line does.
     fn talk(self: &Arc<Self>, sender: Sender, mut receiver: Receiver, key: Key, called: bool, at: SocketAddr) {
         let Ok(Some(device)) = self.index.device_of(&key) else { return };
-        let Ok(handle) = sender.handle() else { return };
-        let _ = handle.set_read_timeout(Some(LOST));
-        let _ = handle.set_write_timeout(Some(LOST));
+        if sender.lost_after(LOST).is_err() {
+            return;
+        }
         let Ok(conn) = Conn::new(device.n, called, sender) else { return };
         let conn = Arc::new(conn);
         let port = locked(&self.net).port.unwrap_or(0);
@@ -683,6 +683,9 @@ impl Inner {
         }
         // First the other one says which run of the program it is. Then it is known which of two lines stays.
         let Ok((Word::Hello { name, run, port, .. }, _)) = receiver.hear() else { return conn.close() };
+        if receiver.lost_after(LOST).is_err() {
+            return conn.close();
+        }
         conn.run.store(run, Ordering::Relaxed);
         {
             let mut conns = locked(&self.conns);
@@ -803,16 +806,6 @@ impl Inner {
                 continue;
             }
             locked(&self.ways).insert((share.n, conn.device), folder.way);
-            if !locked(&conn.told).contains_key(&folder.id) {
-                let last = self.index.last(share.n).unwrap_or(0);
-                let (epoch, seq) = folder.have;
-                if epoch == share.epoch && seq > last {
-                    // They know more of this list than there is: it was lost here. They get a new one.
-                    let _ = self.index.new_epoch(share.n);
-                }
-                let from = if epoch == share.epoch && (0..=last).contains(&seq) { seq } else { -1 };
-                locked(&conn.told).insert(folder.id.clone(), from);
-            }
             // Whoever shared the folder first has asked for this. The others press Start themselves.
             if share.maker && !share.started && folder.started {
                 let _ = self.index.set_share(&Share { started: true, ..share.clone() });
@@ -823,12 +816,37 @@ impl Inner {
             }
         }
         *locked(&conn.folders) = folders.into_iter().map(|f| (f.id.clone(), f)).collect();
+        self.begin_lists(conn, &shares);
         conn.has_told.store(true, Ordering::Relaxed);
         if started {
             self.tell_everybody();
         }
         self.recount();
         self.tell_news();
+    }
+
+    /// Of every folder that both sides share by now, the other one gets the list, from where it knows it. That can begin when
+    /// it says so, or when this side says yes to something that was offered long ago.
+    fn begin_lists(&self, conn: &Conn, shares: &[Share]) {
+        let folders = locked(&conn.folders).clone();
+        let mut told = locked(&conn.told);
+        // Whoever left a folder and comes back begins anew.
+        told.retain(|id, _| folders.contains_key(id));
+        for folder in folders.values() {
+            let Some(share) = shares.iter().find(|s| s.id == folder.id) else { continue };
+            let with = self.index.partners(share.n).is_ok_and(|p| p.contains(&conn.device));
+            if !with || told.contains_key(&folder.id) {
+                continue;
+            }
+            let last = self.index.last(share.n).unwrap_or(0);
+            let (epoch, seq) = folder.have;
+            if epoch == share.epoch && seq > last {
+                // They know more of this list than there is: it was lost here. They get a new one.
+                let _ = self.index.new_epoch(share.n);
+            }
+            let from = if epoch == share.epoch && (0..=last).contains(&seq) { seq } else { -1 };
+            told.insert(folder.id.clone(), from);
+        }
     }
 
     /// Sends the lists of the shared folders, and later what changes in them.
@@ -1218,8 +1236,9 @@ impl Inner {
     /// Counts what is still to do, again and again as long as something changes.
     fn count(self: &Arc<Self>) {
         while !self.stopped() {
-            std::thread::sleep(Duration::from_millis(250));
-            for work in self.all_works() {
+            let works = self.all_works();
+            std::thread::sleep(Duration::from_millis(if works.is_empty() { 1000 } else { 250 }));
+            for work in works {
                 let (got, sent) = (work.got.load(Ordering::Relaxed), work.sent.load(Ordering::Relaxed));
                 {
                     let mut speed = locked(&work.speed);
@@ -1646,6 +1665,10 @@ impl Inner {
     /// Folders have come or gone. The others are told, and tell what they have.
     fn told_anew(&self) {
         self.tell_everybody();
+        let shares = self.index.shares().unwrap_or_default();
+        for conn in self.all_conns() {
+            self.begin_lists(&conn, &shares);
+        }
         self.tell_news();
         self.wake();
     }
@@ -1795,7 +1818,6 @@ impl Inner {
             at: d.at,
             fixed: d.fixed,
             seen: d.seen,
-            why: String::new(),
         }
     }
 
@@ -1880,7 +1902,8 @@ impl Inner {
         } else if counted {
             "same"
         } else {
-            "busy"
+            // Something was heard a moment ago, and it is not known yet whether there is anything to do.
+            "comparing"
         };
         let kept = s.place.now().map(|r| r.join(names::OURS).join("old")).filter(|p| p.exists());
         Ok(ShareView {

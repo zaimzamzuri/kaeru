@@ -124,3 +124,20 @@ fn a_folder_on_two() {
     let time = |p: &Pc| std::fs::metadata(p.at("moved.bin")).unwrap().modified().unwrap();
     assert_eq!(time(&a), time(&b));
 }
+
+/// Longer than the greeting may take, and shorter than the first sign of life.
+#[test]
+fn a_quiet_line_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (Pc::new(dir.path(), "A"), Pc::new(dir.path(), "B"));
+    a.pair(&b);
+    a.wait("B is there", |v| v["devices"][0]["connected"] == true);
+    b.wait("A is there", |v| v["devices"][0]["connected"] == true);
+    let began = std::time::Instant::now();
+    while began.elapsed() < Duration::from_secs(11) {
+        for pc in [&a, &b] {
+            assert_eq!(pc.view()["devices"][0]["connected"], true, "after {:?}", began.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

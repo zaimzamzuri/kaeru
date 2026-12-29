@@ -393,7 +393,7 @@ impl Ground {
 
     /// Reads what is new or changed. A disk that has to move its head reads one file after the other.
     fn read_all(&self, fresh: Vec<Fresh>, out: &mut Outcome) -> Result<(), End> {
-        let threads = if self.share.place.volume.spins == Some(true) { 1 } else { fresh.len().clamp(1, 4) };
+        let threads = if self.share.place.volume.spins == Some(true) { 1 } else { fresh.len().clamp(1, 8) };
         let queue = Mutex::new(fresh.into_iter());
         let (seen, trouble) = (Mutex::new((Vec::<Seen>::new(), Instant::now())), Mutex::new(Ok::<(), End>(())));
         let left = Mutex::new(out);

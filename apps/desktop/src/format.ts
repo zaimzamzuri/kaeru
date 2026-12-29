@@ -1,4 +1,4 @@
-import type { Backup, Check, Drive, Ejected, HiddenFolder, Holder, Job, State, Who } from "./types";
+import type { Backup, Check, Device, Drive, Ejected, HiddenFolder, Holder, Job, Share, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -185,3 +185,37 @@ export function backupSays(b: Backup, job: Job | null): { mood: "happy" | "asks"
 
 /** What an estimate says about the time, in the words of somebody who waits. */
 export const lasts = (ms: number) => (ms < 60_000 ? "Less than a minute" : `About ${ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : time(Math.round(ms / 60_000) * 60_000)}`);
+
+const and = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : (all[0] ?? ""));
+
+/** How a shared folder is doing. It says with whom it is the same, because somebody can be away. */
+export function shareSays(s: Share): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
+  const said = (mood: "happy" | "asks" | "awake" | "asleep", title: string, about = "") => ({ mood, title, about });
+  const here = s.partners.filter((p) => p.connected && p.taken).map((p) => p.name);
+  const away = s.partners.filter((p) => p.taken && !p.connected).map((p) => p.name);
+  switch (s.state) {
+    case "off": return said("asleep", "Switched off");
+    case "paused": return said("asleep", "Paused");
+    case "missing": return said("asks", "The folder is not there", s.why);
+    case "looking": return s.reading.of > 0 ? said("awake", "Reads the files for the first time", `${size(s.reading.bytes)} of ${size(s.reading.of)}`) : said("awake", "Looks at the files");
+    case "waiting": return said("asleep", s.why || "Waits for the others", s.same ? `The same ${day(s.same).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(s.same)}` : "");
+    case "comparing": return said("awake", "Compares");
+    case "ready": return said("awake", "Ready", "Nothing was copied yet");
+    case "busy": return said("awake", s.get.files > 0 && s.send.files > 0 ? "Fetches and sends" : s.send.files > 0 ? "Sends" : s.get.files > 0 ? "Fetches" : "At work");
+    case "same": return said("happy", `The same as on ${and(here)}`, away.length > 0 ? `${and(away)} ${away.length === 1 ? "is" : "are"} away and will catch up` : "");
+    case "trouble": return said("asks", `${files(s.problems)} not in step`);
+  }
+}
+
+/** From 0 to 1: how much of everything is where it has to be. Null: nobody knows yet. */
+export function sharePart(s: Share): number | null {
+  if (s.state === "looking") return s.reading.of > 0 ? Math.min(s.reading.bytes / s.reading.of, 0.999) : null;
+  const all = s.here.bytes + s.get.bytes;
+  return s.state === "busy" && all > 0 ? Math.min(Math.max(0, 1 - Math.max(s.get.bytes, s.send.bytes) / all), 0.999) : null;
+}
+
+export const deviceSays = (d: Device) =>
+  d.paused ? "Paused" : d.connected ? (d.speed > 0 ? `${size(d.speed)}/s` : "Connected") : d.seen ? `Away since ${day(d.seen).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(d.seen)}` : "Not seen yet";
+
+/** A code as it is written: capital letters in groups of four. */
+export const asCode = (typed: string) => (typed.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12).match(/.{1,4}/g) ?? []).join("-");

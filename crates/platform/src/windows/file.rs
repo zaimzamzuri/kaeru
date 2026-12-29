@@ -16,11 +16,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ALLOCATION_INFO, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN,
     FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_ID_INFO,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FileAllocationInfo, FileIdInfo,
-    FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetFileInformationByHandle,
-    GetFileInformationByHandleEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileAttributesW,
-    SetFileInformationByHandle, WIN32_FIND_STREAM_DATA,
+    FILE_ATTRIBUTE_SYSTEM, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_NO_BUFFERING,
+    FILE_FLAG_SEQUENTIAL_SCAN, FILE_ID_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, FileAllocationInfo, FileBasicInfo, FileIdInfo, FindClose, FindFirstStreamW, FindNextStreamW,
+    FindStreamInfoStandard, GetFileInformationByHandle, GetFileInformationByHandleEx, MOVEFILE_REPLACE_EXISTING,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileAttributesW, SetFileInformationByHandle, WIN32_FIND_STREAM_DATA,
 };
 use windows_sys::Win32::UI::Shell::{SHCNE_ATTRIBUTES, SHCNF_PATHW, SHChangeNotify};
 
@@ -183,6 +183,30 @@ fn moment(ticks: u64) -> SystemTime {
 /// Gives a copy the times of its original.
 pub fn set_times(file: &File, like: &Stamp) -> io::Result<()> {
     file.set_times(std::fs::FileTimes::new().set_modified(moment(like.modified)).set_created(moment(like.created)))
+}
+
+/// Gives a copy that is still open the times and the attributes of its original, all at once.
+pub fn finish(file: &File, like: &Stamp) -> io::Result<()> {
+    let attributes = match like.attributes & TAKEN_ALONG {
+        0 => FILE_ATTRIBUTE_NORMAL,
+        some => some,
+    };
+    let info = FILE_BASIC_INFO {
+        CreationTime: like.created as i64,
+        LastAccessTime: 0,
+        LastWriteTime: like.modified as i64,
+        ChangeTime: 0,
+        FileAttributes: attributes,
+    };
+    // SAFETY: the handle belongs to an open file, and the structure has the size that is said.
+    worked(unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    })
 }
 
 pub fn set_folder_times(path: &Path, like: &Stamp) -> io::Result<()> {

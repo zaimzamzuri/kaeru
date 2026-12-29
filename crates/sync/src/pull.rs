@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 /// Larger files come one after the other, next to the small ones.
 const LARGE: u64 = 64 << 20;
 /// So many small files come at the same time.
-const MANY: usize = 8;
+const MANY: usize = 16;
+const MANY_SPINNING: usize = 8;
 /// So much is asked for in one go, and so many questions are on their way for one file.
 const PIECE: u64 = 2 << 20;
 const AHEAD: usize = 4;
@@ -101,6 +102,8 @@ pub struct Puller {
     pub now: Mutex<String>,
     wants: Mutex<Wants>,
     bell: Condvar,
+    /// When the folder was seen to be ours the last time.
+    seen: Mutex<Option<Instant>>,
 }
 
 impl Puller {
@@ -121,6 +124,7 @@ impl Puller {
             now: Mutex::default(),
             wants: Mutex::default(),
             bell: Condvar::new(),
+            seen: Mutex::default(),
         }
     }
 
@@ -293,9 +297,10 @@ impl Puller {
             for (key, item) in folders {
                 self.now_with(&key, || self.make(&key), &item.path);
             }
+            let many = if self.ground.share.place.volume.spins == Some(true) { MANY_SPINNING } else { MANY };
             let queue = Mutex::new(files.into_iter());
             std::thread::scope(|s| {
-                for _ in 0..MANY {
+                for _ in 0..many {
                     s.spawn(|| {
                         while !self.ground.stopped() {
                             let Some((key, item)) = locked(&queue).next() else { return };
@@ -423,7 +428,17 @@ impl Puller {
     }
 
     fn there(&self) -> Result<(), Why> {
-        if self.ground.is_there() { Ok(()) } else { Err(Why::Stopped) }
+        if !self.ground.is_there() {
+            return Err(Why::Stopped);
+        }
+        *locked(&self.seen) = Some(Instant::now());
+        Ok(())
+    }
+
+    /// For what does no harm if the drive went a moment ago: with thousands of small files, looking each time takes long.
+    fn there_lately(&self) -> Result<(), Why> {
+        let lately = locked(&self.seen).is_some_and(|s| s.elapsed() < Duration::from_millis(500));
+        if lately { Ok(()) } else { self.there() }
     }
 
     /// The place among the old versions for something that goes.
@@ -529,7 +544,9 @@ impl Puller {
         }
         let part = self.fetch(key, &item)?;
         breaks::here("fetched");
-        self.place(key, &item, &part)
+        // Some drives keep times less exactly than others, so it is asked what became of it.
+        let disk = platform::look(&part)?.modified;
+        self.place(key, &item, &part, disk)
     }
 
     /// The same content lies under a name that has to go anyway: then nothing is copied.
@@ -573,22 +590,29 @@ impl Puller {
     }
 
     /// Puts a finished file under its name. What had the name before goes to the old versions, or gets a second name.
-    fn place(&self, key: &str, item: &Item, part: &Path) -> Result<(), Why> {
+    fn place(&self, key: &str, item: &Item, part: &Path, disk: u64) -> Result<(), Why> {
         let g = &*self.ground;
         let second;
         {
+            // One after the other: Windows is several times slower when many files of a folder get their names at the same time.
             let _hand = locked(&g.hand);
             let (row, step) = self.step(key)?;
             let Some((now, keep)) = wanted(step)? else { return Ok(()) };
             if now.sum != item.sum || now.gone || now.folder {
                 return Err(Why::Again);
             }
-            self.there()?;
+            // The finished part lies in the same folder, so nothing can get to another drive.
+            self.there_lately()?;
             let path = names::below(&g.root, &now.path)?;
-            self.folders_to(&now.path)?;
-            second = self.put_there(&now, part, &path, row, keep)?;
+            // Most files are new, their folder is there, and nothing has their name. Everything else is looked at closely.
+            let new = !keep && row.as_ref().is_none_or(|r| r.item.gone);
+            second = if new && platform::publish(part, &path, false).is_ok() {
+                None
+            } else {
+                self.folders_to(&now.path)?;
+                self.put_there(&now, part, &path, row, keep)?
+            };
             breaks::here("placed");
-            let disk = platform::look(&path)?.modified;
             self.index().put(self.share(), &[Row { item: now, disk, own: false }])?;
         }
         self.files.fetch_add(1, Ordering::Relaxed);
@@ -674,9 +698,8 @@ impl Puller {
     /// is already in a file here.
     fn fetch(&self, key: &str, item: &Item) -> Result<PathBuf, Why> {
         let g = &*self.ground;
-        self.there()?;
+        self.there_lately()?;
         let folder = g.root.join(OURS).join("in");
-        std::fs::create_dir_all(long(&folder))?;
         // Named after the name and not after the content: if it changes on the way, what is still right stays.
         let part = folder.join(hex(&blake3::hash(key.as_bytes()).as_bytes()[..16]));
         let block = block_size(item.size);
@@ -694,11 +717,16 @@ impl Puller {
         let there = std::fs::symlink_metadata(long(&part)).ok().map(|m| m.len());
         breaks::fails("room")?;
         let need = item.size.saturating_sub(there.unwrap_or(0));
-        let spare = SPARE.min(platform::free_space(&g.root).unwrap_or(u64::MAX) / 20);
-        if platform::free_space(&g.root).is_ok_and(|free| free < need + spare) {
+        if platform::free_space(&g.root).is_ok_and(|free| free < need + SPARE.min(free / 20)) {
             return Err(Why::NoRoom);
         }
-        let file = platform::open_part(&part, Reading::Usual, there.is_none())?;
+        let open = || platform::open_part(&part, Reading::Usual, there.is_none());
+        let file = open().or_else(|e| match there {
+            // It can have been finished already, as a file that nobody may write to.
+            Some(_) => platform::unlock(&part).and_then(|()| open()),
+            None if is_not_there(&e) => std::fs::create_dir_all(long(&folder)).and_then(|()| open()),
+            None => Err(e),
+        })?;
         // Everything is written in order, so what is right at the beginning can stay.
         let mut next = 0;
         let mut buffer = vec![0; block.min(item.size) as usize];
@@ -710,7 +738,9 @@ impl Puller {
             }
             next += 1;
         }
-        file.set_len((next * block).min(item.size))?;
+        if there.is_some() {
+            file.set_len((next * block).min(item.size))?;
+        }
         let done = |next: u64| {
             locked(&self.flying).insert(key.into(), (next * block).min(item.size));
         };
@@ -774,10 +804,8 @@ impl Puller {
         if item.size == 0 && sum_of(0, &[]) != item.sum {
             return Err(Why::Trouble("The other computer has sent something that cannot be right.".into()));
         }
-        platform::set_times(&file, &stamp_of(item))?;
+        platform::finish(&file, &stamp_of(item))?;
         file.sync_all()?;
-        drop(file);
-        platform::set_attributes(&part, &stamp_of(item))?;
         Ok(part)
     }
 

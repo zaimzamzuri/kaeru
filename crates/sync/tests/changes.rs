@@ -267,3 +267,28 @@ fn folders_that_are_not_shared() {
     assert!(no(std::path::Path::new("files")).contains("whole path"));
     assert!(a.try_call("share_new", json!({ "path": a.files(), "devices": [] })).unwrap_err().contains("at least one"));
 }
+
+/// Leaving a folder and coming back while the line stays: both lists begin anew.
+#[test]
+fn out_and_in_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (Pc::new(dir.path(), "A"), Pc::new(dir.path(), "B"));
+    let c = Pc::new(dir.path(), "C");
+    a.write("a.txt", "a");
+    a.pair(&b);
+    a.pair(&c);
+    a.give(&[&b, &c], json!({}));
+    b.start();
+    c.start();
+    all_same(&[&a, &b, &c]);
+    let (id, to_b, to_c) = (a.share()["id"].clone(), a.device(&b), a.device(&c));
+    a.call("share_set", json!({ "id": id, "devices": [to_c] }));
+    b.wait("alone", |v| v["shares"][0]["partners"][0]["taken"] == false);
+    a.write("one.txt", "one");
+    b.write("two.txt", "two");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!b.at("one.txt").exists() && !a.at("two.txt").exists());
+    a.call("share_set", json!({ "id": id, "devices": [to_b, to_c] }));
+    b.wait("back", |_| b.read("one.txt") == "one");
+    assert_eq!(all_same(&[&a, &b, &c]).len(), 3);
+}
