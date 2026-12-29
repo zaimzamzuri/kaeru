@@ -1,0 +1,926 @@
+//! Makes this computer's folder like that of the others: fetches files, makes folders, and moves away what was removed.
+//!
+//! Nothing is ever overwritten or deleted. What has to go is moved into `.kaeru\old`, with the date of that day.
+
+use crate::index::{Index, Row, block_size, sum_of};
+use crate::names::{self, OURS};
+use crate::scan::{End, Ground, is_as_known, is_not_there};
+use crate::talk::{Answer, Conn, Limit};
+use crate::tally::{Step, decide};
+use crate::words::{Item, Want};
+use crate::{hex, locked};
+use engine::breaks;
+use platform::{Stamp, Way as Reading, long};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// Larger files come one after the other, next to the small ones.
+const LARGE: u64 = 64 << 20;
+/// So many small files come at the same time.
+const MANY: usize = 8;
+/// So much is asked for in one go, and so many questions are on their way for one file.
+const PIECE: u64 = 2 << 20;
+const AHEAD: usize = 4;
+/// So much room stays free on the drive.
+const SPARE: u64 = 200 << 20;
+const PATIENCE: Duration = Duration::from_secs(90);
+
+const IN_USE: [i32; 2] = [32, 33];
+const NO_ROOM: [i32; 2] = [112, 39];
+const NOT_EMPTY: i32 = 145;
+
+/// Why a file is not here yet.
+#[derive(Debug)]
+enum Why {
+    Stopped,
+    /// Nobody who is connected has it.
+    NoOne,
+    /// Something else has to happen before, or it was decided on old news.
+    Again,
+    /// Its content is still needed under another name.
+    Wait,
+    /// Here it is not as it was known. It has to be looked at first.
+    Look(String),
+    NoRoom,
+    Trouble(String),
+}
+
+fn in_use() -> Why {
+    Why::Trouble("It is open in another program.".into())
+}
+
+impl From<io::Error> for Why {
+    fn from(e: io::Error) -> Why {
+        match e.raw_os_error() {
+            Some(c) if IN_USE.contains(&c) => in_use(),
+            Some(c) if NO_ROOM.contains(&c) => Why::NoRoom,
+            _ => Why::Trouble(e.to_string()),
+        }
+    }
+}
+impl From<String> for Why {
+    fn from(e: String) -> Why {
+        Why::Trouble(e)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Later {
+    from: Instant,
+    tries: u32,
+}
+
+#[derive(Default)]
+struct Wants {
+    small: BTreeMap<String, Later>,
+    large: BTreeMap<String, Later>,
+    busy: HashSet<String>,
+    /// Something new was heard of these while they were busy.
+    again: HashSet<String>,
+}
+
+pub struct Puller {
+    pub ground: Arc<Ground>,
+    /// Those from whom something may be taken right now.
+    pub peers: Box<dyn Fn() -> Vec<Arc<Conn>> + Send + Sync>,
+    /// Bytes that came over the network for this folder.
+    pub got: Arc<AtomicU64>,
+    pub files: AtomicU64,
+    /// How much is here of the files that are on their way.
+    pub flying: Mutex<HashMap<String, u64>>,
+    pub limit: Arc<Limit>,
+    /// What does not work, and why: the path and the reason, by name.
+    pub problems: Mutex<BTreeMap<String, (String, String)>>,
+    /// The file that is on its way right now, one of them.
+    pub now: Mutex<String>,
+    wants: Mutex<Wants>,
+    bell: Condvar,
+}
+
+impl Puller {
+    pub fn new(
+        ground: Arc<Ground>,
+        peers: Box<dyn Fn() -> Vec<Arc<Conn>> + Send + Sync>,
+        got: Arc<AtomicU64>,
+        limit: Arc<Limit>,
+    ) -> Puller {
+        Puller {
+            ground,
+            peers,
+            got,
+            files: AtomicU64::new(0),
+            flying: Mutex::default(),
+            limit,
+            problems: Mutex::default(),
+            now: Mutex::default(),
+            wants: Mutex::default(),
+            bell: Condvar::new(),
+        }
+    }
+
+    fn index(&self) -> &Index {
+        &self.ground.index
+    }
+    fn share(&self) -> i64 {
+        self.ground.share.n
+    }
+
+    /// Something may have to happen with these names.
+    pub fn want(&self, keys: impl IntoIterator<Item = String>) {
+        let mut wants = locked(&self.wants);
+        let now = Later { from: Instant::now(), tries: 0 };
+        for key in keys {
+            if wants.busy.contains(&key) {
+                wants.again.insert(key);
+            } else if !wants.large.contains_key(&key) {
+                wants.small.insert(key, now);
+            }
+        }
+        self.bell.notify_all();
+    }
+
+    /// The same after everything was compared. Those that did not work a moment ago keep their time.
+    pub fn remind(&self, keys: &[String]) {
+        let mut wants = locked(&self.wants);
+        let now = Later { from: Instant::now(), tries: 0 };
+        for key in keys {
+            if !wants.busy.contains(key) && !wants.large.contains_key(key) && !wants.small.contains_key(key) {
+                wants.small.insert(key.clone(), now);
+            }
+        }
+        self.bell.notify_all();
+    }
+
+    pub fn wake(&self) {
+        self.bell.notify_all();
+    }
+
+    pub fn is_idle(&self) -> bool {
+        let wants = locked(&self.wants);
+        wants.small.is_empty() && wants.large.is_empty() && wants.busy.is_empty()
+    }
+
+    fn done(&self, key: &str, result: Result<(), Why>, path: &str) {
+        let tries = {
+            let mut wants = locked(&self.wants);
+            wants.busy.remove(key);
+            let before = wants.large.remove(key).or(wants.small.remove(key));
+            if wants.again.remove(key) && !matches!(result, Err(Why::Stopped)) {
+                wants.small.insert(key.into(), Later { from: Instant::now(), tries: 0 });
+            }
+            before.map_or(0, |l| l.tries)
+        };
+        locked(&self.flying).remove(key);
+        let problem = |why: &str| drop(locked(&self.problems).insert(key.into(), (path.into(), why.into())));
+        let after = |wait: u64| {
+            let later = Later { from: Instant::now() + Duration::from_millis(wait), tries: tries + 1 };
+            locked(&self.wants).small.entry(key.into()).or_insert(later);
+        };
+        let slower = (500u64 << tries.min(10)).min(300_000);
+        match result {
+            Ok(()) => drop(locked(&self.problems).remove(key)),
+            Err(Why::Stopped) => {}
+            Err(Why::NoOne) => after(slower.min(20_000)),
+            Err(Why::Again) => {
+                // It does not go away by itself any more, so the user should know.
+                if tries > 6 {
+                    problem("Something with this name is in the way here.");
+                }
+                after(slower);
+            }
+            Err(Why::Wait) => {
+                let later = Later { from: Instant::now() + Duration::from_secs(1), tries: 0 };
+                locked(&self.wants).small.entry(key.into()).or_insert(later);
+            }
+            Err(Why::Look(what)) => match self.ground.look_at(&[what]) {
+                Ok(out) => {
+                    if let Some(why) = out.missed.values().next() {
+                        problem(why);
+                    } else if tries > 6 {
+                        problem("It changes all the time.");
+                    }
+                    after(if tries < 3 && out.later.is_empty() { 0 } else { slower.max(2_000) });
+                }
+                Err(_) => after(slower.max(2_000)),
+            },
+            Err(Why::NoRoom) => {
+                problem("There is not enough room for it on the drive.");
+                after(slower.clamp(10_000, 60_000));
+            }
+            Err(Why::Trouble(why)) => {
+                problem(&why);
+                after(slower.max(3_000));
+            }
+        }
+    }
+
+    /// Waits for the next names of one kind that are ready.
+    fn ready(&self, large: bool, most: usize) -> Vec<String> {
+        let mut wants = locked(&self.wants);
+        for _ in 0..2 {
+            let now = Instant::now();
+            let list = if large { &wants.large } else { &wants.small };
+            let some: Vec<String> =
+                list.iter().filter(|(_, l)| l.from <= now).take(most).map(|(k, _)| k.clone()).collect();
+            if !some.is_empty() {
+                return some;
+            }
+            if self.ground.stopped() {
+                break;
+            }
+            wants = self.bell.wait_timeout(wants, Duration::from_millis(300)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        Vec::new()
+    }
+
+    fn step(&self, key: &str) -> Result<(Option<Row>, Option<Step>), Why> {
+        let from: Vec<i64> = (self.peers)().iter().map(|c| c.device).collect();
+        let away = self.index().away(self.share(), key)?;
+        let row = self.index().row(self.share(), key)?;
+        let some = away.iter().filter(|(d, _)| from.contains(d)).map(|(_, i)| i);
+        let step = decide(self.ground.share.way, row.as_ref(), some);
+        Ok((row, step))
+    }
+
+    /// Everything that is small, in the right order: folders, files, and at the end what has to go.
+    pub fn small_ones(&self) {
+        while !self.ground.stopped() {
+            let ready = self.ready(false, 20_000);
+            if ready.is_empty() {
+                continue;
+            }
+            if (self.peers)().is_empty() {
+                std::thread::sleep(Duration::from_millis(300));
+                continue;
+            }
+            let (mut folders, mut files, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+            for key in ready {
+                if self.ground.stopped() {
+                    return;
+                }
+                match self.step(&key) {
+                    Err(why) => self.done(&key, Err(why), &key),
+                    Ok((_, None)) => self.done(&key, Ok(()), &key),
+                    Ok((_, Some(Step::Adopt(item)))) => {
+                        let done = self.adopt(&key);
+                        self.done(&key, done, &item.path);
+                    }
+                    Ok((row, Some(Step::Get { item, .. }))) => {
+                        if item.folder {
+                            folders.push((key, item));
+                        } else if item.gone {
+                            gone.push((key, item, row.is_some_and(|r| r.item.folder)));
+                        } else if item.size > LARGE {
+                            let mut wants = locked(&self.wants);
+                            if let Some(later) = wants.small.remove(&key) {
+                                wants.large.insert(key, later);
+                            }
+                            self.bell.notify_all();
+                        } else {
+                            files.push((key, item));
+                        }
+                    }
+                }
+            }
+            // A folder comes before what is in it, and goes after it.
+            folders.sort_by_key(|(k, _)| k.len());
+            for (key, item) in folders {
+                self.now_with(&key, || self.make(&key), &item.path);
+            }
+            let queue = Mutex::new(files.into_iter());
+            std::thread::scope(|s| {
+                for _ in 0..MANY {
+                    s.spawn(|| {
+                        while !self.ground.stopped() {
+                            let Some((key, item)) = locked(&queue).next() else { return };
+                            self.now_with(&key, || self.bring(&key), &item.path);
+                        }
+                    });
+                }
+            });
+            gone.sort_by(|a, b| a.2.cmp(&b.2).then(b.0.len().cmp(&a.0.len())));
+            for (key, item, _) in gone {
+                self.now_with(&key, || self.remove(&key), &item.path);
+            }
+        }
+    }
+
+    pub fn large_ones(&self) {
+        while !self.ground.stopped() {
+            for key in self.ready(true, 1) {
+                self.now_with(&key, || self.bring(&key), &key);
+            }
+        }
+    }
+
+    fn now_with(&self, key: &str, work: impl FnOnce() -> Result<(), Why>, path: &str) {
+        if self.ground.stopped() {
+            return;
+        }
+        locked(&self.wants).busy.insert(key.into());
+        let done = work();
+        self.done(key, done, path);
+    }
+
+    /// Only what is known of it changes.
+    fn adopt(&self, key: &str) -> Result<(), Why> {
+        let g = &*self.ground;
+        let _hand = locked(&g.hand);
+        let (row, step) = self.step(key)?;
+        let item = match step {
+            Some(Step::Adopt(item)) => item,
+            Some(_) => return Err(Why::Again),
+            None => return Ok(()),
+        };
+        let mut disk = 0;
+        if let Some(row) = row.filter(|r| !r.item.gone) {
+            let path = names::below(&g.root, &row.item.path)?;
+            let stamp = platform::look(&path).map_err(|_| Why::Look(row.item.path.clone()))?;
+            if !row.item.folder && !is_as_known(&row, &row.item.path, &stamp) {
+                return Err(Why::Look(row.item.path));
+            }
+            let (new, mut now) = (names::below(&g.root, &item.path)?, stamp);
+            if item.path != row.item.path {
+                platform::publish(&path, &new, false)?;
+            }
+            if !item.folder && item.modified != row.item.modified {
+                platform::set_folder_times(&new, &Stamp { modified: item.modified, ..stamp })?;
+                now = platform::look(&new)?;
+            }
+            disk = now.modified;
+        }
+        self.index().put(self.share(), &[Row { item, disk, own: false }])?;
+        (g.news)();
+        Ok(())
+    }
+
+    /// A folder.
+    fn make(&self, key: &str) -> Result<(), Why> {
+        let g = &*self.ground;
+        let mut second = None;
+        {
+            let _hand = locked(&g.hand);
+            let (row, step) = self.step(key)?;
+            let Some((item, keep)) = wanted(step)? else { return Ok(()) };
+            self.there()?;
+            let path = names::below(&g.root, &item.path)?;
+            match std::fs::symlink_metadata(long(&path)) {
+                Ok(meta) if meta.is_dir() && !platform::is_link(&meta) => {}
+                Ok(_) => second = self.away_with(&item.path, &path, row.as_ref(), keep)?,
+                Err(e) if is_not_there(&e) => {}
+                Err(e) => return Err(e.into()),
+            }
+            std::fs::create_dir_all(long(&path))?;
+            self.index().put(self.share(), &[Row { disk: item.modified, item, own: false }])?;
+        }
+        (g.news)();
+        self.known(second)
+    }
+
+    /// Something is moved away so that something else can have its name, or because it was removed. Returns its second name
+    /// if it stays next to the new one.
+    fn away_with(&self, name: &str, path: &Path, row: Option<&Row>, keep: bool) -> Result<Option<String>, Why> {
+        let g = &*self.ground;
+        let stamp = platform::look(path)?;
+        if !row.is_some_and(|r| is_as_known(r, &r.item.path, &stamp)) {
+            return Err(Why::Look(name.into()));
+        }
+        if !keep {
+            self.to_old(name, path)?;
+            return Ok(None);
+        }
+        let second = names::second(name, &g.computer, &platform::local(engine::store::now()));
+        platform::publish(path, &names::below(&g.root, &second)?, false)?;
+        Ok(Some(second))
+    }
+
+    /// The second name is a new file for everybody.
+    fn known(&self, second: Option<String>) -> Result<(), Why> {
+        if let Some(second) = second {
+            let _ = self.ground.look_at(&[second]);
+        }
+        Ok(())
+    }
+
+    fn there(&self) -> Result<(), Why> {
+        if self.ground.is_there() { Ok(()) } else { Err(Why::Stopped) }
+    }
+
+    /// The place among the old versions for something that goes.
+    fn old_place(&self, name: &str) -> io::Result<PathBuf> {
+        let at = platform::local(engine::store::now());
+        let date = format!("{:04}-{:02}-{:02} {:02}-{:02}", at.year, at.month, at.day, at.hour, at.minute);
+        let folder = self.ground.root.join(OURS).join("old").join(date);
+        let place = folder.join(name);
+        if let Some(parent) = place.parent() {
+            std::fs::create_dir_all(long(parent))?;
+        }
+        let file = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut free = place;
+        for n in 2.. {
+            if std::fs::symlink_metadata(long(&free)).is_err() {
+                break;
+            }
+            free.set_file_name(format!("{file} ({n})"));
+        }
+        Ok(free)
+    }
+
+    fn to_old(&self, name: &str, path: &Path) -> io::Result<()> {
+        platform::publish(path, &self.old_place(name)?, false)
+    }
+
+    /// What was removed somewhere else goes here as well.
+    fn remove(&self, key: &str) -> Result<(), Why> {
+        let g = &*self.ground;
+        let _hand = locked(&g.hand);
+        let (row, step) = self.step(key)?;
+        let Some((item, _)) = wanted(step)? else { return Ok(()) };
+        let Some(row) = row else { return Err(Why::Again) };
+        self.there()?;
+        let path = names::below(&g.root, &row.item.path)?;
+        let mut own = false;
+        match std::fs::symlink_metadata(long(&path)) {
+            Err(e) if is_not_there(&e) => {}
+            Err(e) => return Err(e.into()),
+            Ok(meta) if meta.is_dir() && row.item.folder => {
+                if !self.index().paths(self.share(), Some(key))?.is_empty() {
+                    return self.folder_stays(key, row, item);
+                }
+                match std::fs::remove_dir(long(&path)) {
+                    Err(e) if e.raw_os_error() == Some(NOT_EMPTY) => own = true,
+                    Err(e) => return Err(e.into()),
+                    Ok(()) => {}
+                }
+            }
+            Ok(_) => {
+                // It was only moved, and its content is still needed under the new name.
+                let new = self.index().awaited(self.share(), &row.item.sum)?;
+                let wants = locked(&self.wants);
+                let waits =
+                    |k: &String| wants.small.contains_key(k) || wants.large.contains_key(k) || wants.busy.contains(k);
+                if new.iter().any(waits) {
+                    return Err(Why::Wait);
+                }
+                drop(wants);
+                self.away_with(&row.item.path, &path, Some(&row), false)?;
+            }
+        }
+        breaks::here("removed");
+        self.index().put(self.share(), &[Row { item, disk: 0, own }])?;
+        self.files.fetch_add(1, Ordering::Relaxed);
+        (g.news)();
+        Ok(())
+    }
+
+    /// It was removed somewhere, and meanwhile something new came into it. If nothing in it has to go any more it stays, and
+    /// the others get it back.
+    fn folder_stays(&self, key: &str, mut row: Row, item: Item) -> Result<(), Why> {
+        for path in self.index().paths(self.share(), Some(key))? {
+            if matches!(self.step(&names::key(&path))?.1, Some(Step::Get { .. })) {
+                return Err(Why::Again);
+            }
+        }
+        if !self.ground.share.way.gives() {
+            return Err(Why::Again);
+        }
+        row.item.versions.join(&item.versions);
+        row.item.versions.change(self.ground.me, (engine::store::now() / 1000) as u64);
+        self.index().put(self.share(), &[row])?;
+        (self.ground.news)();
+        Ok(())
+    }
+
+    /// Fetches a file and puts it in its place.
+    fn bring(&self, key: &str) -> Result<(), Why> {
+        let (_, step) = self.step(key)?;
+        let Some((item, _)) = wanted(step)? else { return Ok(()) };
+        if item.gone || item.folder {
+            return Err(Why::Again);
+        }
+        *locked(&self.now) = item.path.clone();
+        if self.move_here(key, &item)? {
+            return Ok(());
+        }
+        let part = self.fetch(key, &item)?;
+        breaks::here("fetched");
+        self.place(key, &item, &part)
+    }
+
+    /// The same content lies under a name that has to go anyway: then nothing is copied.
+    fn move_here(&self, key: &str, item: &Item) -> Result<bool, Why> {
+        let g = &*self.ground;
+        for (share, from) in self.index().with_sum(&item.sum)? {
+            let old = names::key(&from.item.path);
+            if share != self.share() || old == key || from.own {
+                continue;
+            }
+            let hand = locked(&g.hand);
+            let (Some(row), Some(Step::Get { item: gone, .. })) = self.step(&old)? else { continue };
+            if !gone.gone || row.item.sum != item.sum {
+                continue;
+            }
+            // Only where the name is free. Otherwise the usual way takes care of what is there.
+            let (Ok(source), Ok(target)) = (names::below(&g.root, &row.item.path), names::below(&g.root, &item.path))
+            else {
+                continue;
+            };
+            let free = std::fs::symlink_metadata(long(&target)).is_err_and(|e| is_not_there(&e));
+            let known = platform::look(&source).is_ok_and(|s| is_as_known(&row, &row.item.path, &s));
+            let here = self.index().row(self.share(), key)?;
+            if !free || !known || here.is_some_and(|r| !r.item.gone) {
+                continue;
+            }
+            self.there()?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(long(parent))?;
+            }
+            platform::publish(&source, &target, false)?;
+            breaks::here("moved");
+            let _ = platform::set_folder_times(&target, &stamp_of(item));
+            let disk = platform::look(&target)?.modified;
+            let new = Row { item: item.clone(), disk, own: false };
+            self.index().put(self.share(), &[new, Row { item: gone, disk: 0, own: false }])?;
+            drop(hand);
+            self.files.fetch_add(1, Ordering::Relaxed);
+            (g.news)();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Puts a finished file under its name. What had the name before goes to the old versions, or gets a second name.
+    fn place(&self, key: &str, item: &Item, part: &Path) -> Result<(), Why> {
+        let g = &*self.ground;
+        let second;
+        {
+            let _hand = locked(&g.hand);
+            let (row, step) = self.step(key)?;
+            let Some((now, keep)) = wanted(step)? else { return Ok(()) };
+            if now.sum != item.sum || now.gone || now.folder {
+                return Err(Why::Again);
+            }
+            self.there()?;
+            let path = names::below(&g.root, &now.path)?;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(long(parent))?;
+            }
+            second = self.put_there(&now, part, &path, row, keep)?;
+            breaks::here("placed");
+            let disk = platform::look(&path)?.modified;
+            self.index().put(self.share(), &[Row { item: now, disk, own: false }])?;
+        }
+        self.files.fetch_add(1, Ordering::Relaxed);
+        (g.news)();
+        self.known(second)
+    }
+
+    fn put_there(
+        &self,
+        item: &Item,
+        part: &Path,
+        path: &Path,
+        row: Option<Row>,
+        keep: bool,
+    ) -> Result<Option<String>, Why> {
+        let meta = match std::fs::symlink_metadata(long(path)) {
+            Ok(meta) => meta,
+            Err(e) if is_not_there(&e) => {
+                // It was removed here a moment ago, and that is not known yet.
+                if row.is_some_and(|r| !r.item.gone) {
+                    return Err(Why::Look(item.path.clone()));
+                }
+                return Ok(platform::publish(part, path, false).map(|()| None)?);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if meta.is_dir() {
+            if !row.is_some_and(|r| r.item.folder && !r.item.gone) {
+                return Err(Why::Look(item.path.clone()));
+            }
+            return match std::fs::remove_dir(long(path)) {
+                Err(e) if e.raw_os_error() == Some(NOT_EMPTY) => Err(Why::Again),
+                Err(e) => Err(e.into()),
+                Ok(()) => Ok(platform::publish(part, path, false).map(|()| None)?),
+            };
+        }
+        let stamp = platform::stamp(&meta);
+        let Some(row) = row.filter(|r| is_as_known(r, &r.item.path, &stamp)) else {
+            return Err(Why::Look(item.path.clone()));
+        };
+        if keep {
+            let second = self.away_with(&item.path, path, Some(&row), true)?;
+            breaks::here("second");
+            platform::publish(part, path, false)?;
+            return Ok(second);
+        }
+        // The name is never without a file, not even for a moment: a crash in between would look as if it had been removed.
+        let old = self.old_place(&row.item.path)?;
+        if breaks::fails("second_name").and_then(|()| std::fs::hard_link(long(path), long(&old))).is_ok() {
+            platform::unlock(path)?;
+            if let Err(e) = platform::publish(part, path, true) {
+                let _ = platform::set_attributes(path, &stamp);
+                let _ = std::fs::remove_file(long(&old));
+                return Err(if platform::is_in_use(path) { in_use() } else { e.into() });
+            }
+            let _ = platform::set_attributes(&old, &stamp);
+            return Ok(None);
+        }
+        // This drive knows no second names. So it is noted first that the file is missing here and has to be fetched.
+        let missing =
+            Row { item: Item { gone: true, sum: String::new(), size: 0, ..row.item.clone() }, disk: 0, own: true };
+        self.index().put_surely(self.share(), &missing)?;
+        if let Err(e) = platform::publish(path, &old, false) {
+            self.index().put(self.share(), &[row])?;
+            return Err(e.into());
+        }
+        breaks::here("between");
+        platform::publish(part, path, false)?;
+        Ok(None)
+    }
+
+    /// Those who have a content under this name.
+    fn who_has(&self, key: &str, sum: &str) -> Result<Vec<(Arc<Conn>, String)>, Why> {
+        let away = self.index().away(self.share(), key)?;
+        let of = |c: Arc<Conn>| {
+            let (_, item) = away.iter().find(|(d, i)| *d == c.device && i.sum == sum && !i.gone)?;
+            Some((c, item.path.clone()))
+        };
+        Ok((self.peers)().into_iter().filter_map(of).collect())
+    }
+
+    /// Gets the content of a file into a file of its own. What came before a break is used again, and so is every block that
+    /// is already in a file here.
+    fn fetch(&self, key: &str, item: &Item) -> Result<PathBuf, Why> {
+        let g = &*self.ground;
+        self.there()?;
+        let folder = g.root.join(OURS).join("in");
+        std::fs::create_dir_all(long(&folder))?;
+        // Named after the name and not after the content: if it changes on the way, what is still right stays.
+        let part = folder.join(hex(&blake3::hash(key.as_bytes()).as_bytes()[..16]));
+        let block = block_size(item.size);
+        let count = item.size.div_ceil(block);
+        let list = if count > 1 { self.list(key, item, count)? } else { Vec::new() };
+        let is_right = |n: u64, data: &[u8]| {
+            let sum = blake3::hash(data);
+            match nth(&list, n) {
+                Some(want) => sum.as_bytes() == want,
+                None => count == 1 && sum_of(item.size, sum.as_bytes()) == item.sum,
+            }
+        };
+        let size_of = |n: u64| (item.size - n * block).min(block);
+
+        let there = std::fs::symlink_metadata(long(&part)).ok().map(|m| m.len());
+        breaks::fails("room")?;
+        let need = item.size.saturating_sub(there.unwrap_or(0));
+        let spare = SPARE.min(platform::free_space(&g.root).unwrap_or(u64::MAX) / 20);
+        if platform::free_space(&g.root).is_ok_and(|free| free < need + spare) {
+            return Err(Why::NoRoom);
+        }
+        let file = platform::open_part(&part, Reading::Usual, there.is_none())?;
+        // Everything is written in order, so what is right at the beginning can stay.
+        let mut next = 0;
+        let mut buffer = vec![0; block.min(item.size) as usize];
+        while next < count && (next * block + size_of(next)) <= there.unwrap_or(0) {
+            let size = size_of(next) as usize;
+            let got = platform::read_at(&file, Reading::Usual, &mut buffer[..size], next * block)?;
+            if got < size || !is_right(next, &buffer[..size]) || g.stopped() {
+                break;
+            }
+            next += 1;
+        }
+        file.set_len((next * block).min(item.size))?;
+        let done = |next: u64| {
+            locked(&self.flying).insert(key.into(), (next * block).min(item.size));
+        };
+        done(next);
+
+        let here = self.blocks_here(key, item, &list, block)?;
+        let mut coming: VecDeque<(u64, u64, Coming)> = VecDeque::new();
+        let (mut asked, mut turn) = (next, 0usize);
+        while next < count {
+            if g.stopped() {
+                return Err(Why::Stopped);
+            }
+            while asked < count && coming.len() < AHEAD {
+                let at_hand = here.find(&list, asked, item);
+                if let Some((file, at)) = at_hand {
+                    coming.push_back((asked, 1, Coming::Here(file, at)));
+                    asked += 1;
+                    continue;
+                }
+                let mut n = 1;
+                while n * block < PIECE && asked + n < count && here.find(&list, asked + n, item).is_none() {
+                    n += 1;
+                }
+                let bytes = (item.size - asked * block).min(n * block);
+                self.limit.wait(bytes, &g.stop);
+                let answer = self.ask(key, item, asked * block, bytes, &mut turn)?;
+                coming.push_back((asked, n, answer));
+                asked += n;
+            }
+            let Some((from, n, what)) = coming.pop_front() else { return Err(Why::Again) };
+            let bytes = (item.size - from * block).min(n * block);
+            let good = |data: &[u8]| {
+                data.len() as u64 == bytes && data.chunks(block as usize).zip(from..).all(|(one, n)| is_right(n, one))
+            };
+            let far = matches!(what, Coming::There(_));
+            let mut data = match what {
+                Coming::Here(file, at) => {
+                    let mut data = vec![0; bytes as usize];
+                    let got = platform::read_at(file, Reading::Usual, &mut data, at).unwrap_or(0);
+                    if got as u64 == bytes { data } else { Vec::new() }
+                }
+                Coming::There(answer) => answer.recv_timeout(PATIENCE).ok().and_then(Answer::ok).unwrap_or_default(),
+            };
+            // It was not right, or whoever was asked is gone: once from each of the others.
+            let mut more = self.who_has(key, &item.sum)?.len();
+            while !good(&data) {
+                if more == 0 || g.stopped() {
+                    return Err(if g.stopped() { Why::Stopped } else { Why::NoOne });
+                }
+                more -= 1;
+                let Coming::There(answer) = self.ask(key, item, from * block, bytes, &mut turn)? else { continue };
+                data = answer.recv_timeout(PATIENCE).ok().and_then(Answer::ok).unwrap_or_default();
+            }
+            platform::write_at(&file, &data, from * block)?;
+            self.got.fetch_add(if far { bytes } else { 0 }, Ordering::Relaxed);
+            next = from + n;
+            done(next);
+            breaks::here("block");
+        }
+        self.index().put_blocks(&item.sum, &list)?;
+        if item.size == 0 && sum_of(0, &[]) != item.sum {
+            return Err(Why::Trouble("The other computer has sent something that cannot be right.".into()));
+        }
+        platform::set_times(&file, &stamp_of(item))?;
+        file.sync_all()?;
+        drop(file);
+        platform::set_attributes(&part, &stamp_of(item))?;
+        Ok(part)
+    }
+
+    fn ask(&self, key: &str, item: &Item, at: u64, size: u64, turn: &mut usize) -> Result<Coming<'_>, Why> {
+        let who = self.who_has(key, &item.sum)?;
+        if who.is_empty() {
+            return Err(Why::NoOne);
+        }
+        // Each in turn, so that two that have it are twice as fast.
+        *turn += 1;
+        let (conn, path) = &who[*turn % who.len()];
+        let folder = self.ground.share.id.clone();
+        let want = Want::Data { folder, path: path.clone(), sum: item.sum.clone(), at, size: size as u32 };
+        Ok(Coming::There(conn.ask(want)))
+    }
+
+    /// The checksums of the blocks. The sum of the file says whether it is the right list.
+    fn list(&self, key: &str, item: &Item, count: u64) -> Result<Vec<u8>, Why> {
+        let right = |list: &[u8]| list.len() as u64 == count * 32 && sum_of(item.size, list) == item.sum;
+        if let Some(list) = self.index().blocks(&item.sum)?.filter(|l| right(l)) {
+            return Ok(list);
+        }
+        for (conn, path) in self.who_has(key, &item.sum)? {
+            let folder = self.ground.share.id.clone();
+            let answer = conn.ask(Want::Blocks { folder, path, sum: item.sum.clone() });
+            if let Ok(Ok(list)) = answer.recv_timeout(PATIENCE)
+                && right(&list)
+            {
+                return Ok(list);
+            }
+        }
+        Err(Why::NoOne)
+    }
+
+    /// The files here that have something of the wanted one: a file with the same content, or the version before.
+    fn blocks_here(&self, key: &str, item: &Item, list: &[u8], block: u64) -> Result<Here, Why> {
+        let g = &*self.ground;
+        for (share, row) in self.index().with_sum(&item.sum)? {
+            let root = if share == self.share() {
+                Some(g.root.clone())
+            } else {
+                self.index().share(share).ok().and_then(|s| s.place.now())
+            };
+            let Some(root) = root else { continue };
+            if let Ok(path) = names::below(&root, &row.item.path)
+                && platform::look(&path).is_ok_and(|s| is_as_known(&row, &row.item.path, &s))
+                && let Ok(file) = platform::open_source(&path, Reading::Usual, false)
+            {
+                return Ok(Here { same: Some(file), block, ..Here::default() });
+            }
+        }
+        let Some(old) = self.index().row(self.share(), key)?.filter(|r| !r.item.gone && !r.item.folder) else {
+            return Ok(Here::default());
+        };
+        if list.is_empty() || block_size(old.item.size) != block {
+            return Ok(Here::default());
+        }
+        let (Some(before), Ok(path)) = (self.index().blocks(&old.item.sum)?, names::below(&g.root, &old.item.path))
+        else {
+            return Ok(Here::default());
+        };
+        let Ok(file) = platform::open_source(&path, Reading::Usual, false) else { return Ok(Here::default()) };
+        let sums = before.as_chunks::<32>().0.iter().zip(0..).filter_map(|(sum, n)| {
+            // The last block may be shorter, and then it is only right in the same place.
+            let full = (n + 1) * block <= old.item.size;
+            (full || old.item.size == item.size).then_some((*sum, n * block))
+        });
+        let sums = sums.collect();
+        Ok(Here { old: Some(file), sums, block, ..Here::default() })
+    }
+}
+
+/// What has to be fetched. Nothing: it has settled by itself meanwhile.
+fn wanted(step: Option<Step>) -> Result<Option<(Item, bool)>, Why> {
+    match step {
+        Some(Step::Get { item, keep }) => Ok(Some((item, keep))),
+        Some(Step::Adopt(_)) => Err(Why::Again),
+        None => Ok(None),
+    }
+}
+
+/// The checksum of one block, out of the list of a file.
+fn nth(list: &[u8], n: u64) -> Option<&[u8; 32]> {
+    list.as_chunks::<32>().0.get(n as usize)
+}
+
+enum Coming<'a> {
+    Here(&'a File, u64),
+    There(Receiver<Answer>),
+}
+
+#[derive(Default)]
+struct Here {
+    same: Option<File>,
+    old: Option<File>,
+    sums: HashMap<[u8; 32], u64>,
+    block: u64,
+}
+
+impl Here {
+    fn find(&self, list: &[u8], n: u64, item: &Item) -> Option<(&File, u64)> {
+        if let Some(file) = &self.same {
+            return Some((file, n * self.block));
+        }
+        let file = self.old.as_ref()?;
+        let at = *self.sums.get(nth(list, n)?)?;
+        // A short block at the end was only noted if both files are equally long.
+        let short = (n + 1) * self.block > item.size;
+        (!short || at == n * self.block).then_some((file, at))
+    }
+}
+
+fn stamp_of(item: &Item) -> Stamp {
+    Stamp { size: item.size, modified: item.modified, created: item.created, attributes: item.attributes }
+}
+
+/// Removes old versions that were kept long enough, and parts that nobody asked for in a month.
+pub fn tidy_up(ground: &Ground) -> Result<(), End> {
+    let ours = ground.root.join(OURS);
+    let today = platform::local(engine::store::now()).days();
+    let list = |of: &str| std::fs::read_dir(long(&ours.join(of))).into_iter().flatten().flatten();
+    if ground.share.days > 0 {
+        for entry in list("old") {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let numbers: Vec<u32> = name.split(['-', ' ']).filter_map(|n| n.parse().ok()).collect();
+            // Only folders that carry a date of Kaeru's own.
+            let [year, month @ 1..=12, day @ 1..=31, hour, minute] = numbers[..] else { continue };
+            let date = platform::Local { year, month, day, hour, minute, second: 0 };
+            let ours = name == format!("{year:04}-{month:02}-{day:02} {hour:02}-{minute:02}");
+            if ours && year >= 2020 && date.days() + ground.share.days < today && ground.is_there() {
+                clear(&entry.path());
+            }
+        }
+    }
+    let month = Duration::from_secs(30 * 86_400);
+    for entry in list("in") {
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|e| e > month));
+        // The time of a finished part is that of the file, but then it does not lie here for long.
+        if old
+            && std::fs::metadata(long(&entry.path()))
+                .is_ok_and(|m| m.created().is_ok_and(|c| c.elapsed().is_ok_and(|e| e > month)))
+        {
+            let _ = std::fs::remove_file(long(&entry.path()));
+        }
+    }
+    Ok(())
+}
+
+/// A whole folder of old versions, without following links.
+fn clear(folder: &Path) {
+    for entry in std::fs::read_dir(long(folder)).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() && !platform::is_link(&meta) {
+            clear(&entry.path());
+        } else {
+            let _ = platform::unlock(&entry.path());
+            let _ = std::fs::remove_file(long(&entry.path()));
+        }
+    }
+    let _ = std::fs::remove_dir(long(folder));
+}

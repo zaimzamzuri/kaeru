@@ -1,6 +1,6 @@
 //! The engine behind Kaeru. It knows nothing about windows or command lines: whoever uses it calls `Engine::call`.
 
-mod breaks;
+pub mod breaks;
 pub mod check;
 pub mod clips;
 pub mod copy;

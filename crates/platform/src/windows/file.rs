@@ -240,6 +240,18 @@ pub fn publish(part: &Path, name: &Path, replace: bool) -> io::Result<()> {
     worked(unsafe { MoveFileExW(wide(part).as_ptr(), wide(name).as_ptr(), how) })
 }
 
+/// Another program has the file open and lets nobody rename or remove it. Windows says "access denied" to that.
+pub fn is_in_use(path: &Path) -> bool {
+    const DELETE: u32 = 0x0001_0000;
+    let all = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let open = OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(all)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(long(path));
+    open.is_err_and(|e| e.raw_os_error() == Some(32))
+}
+
 /// The extra streams of a file and their sizes, such as `:Zone.Identifier`. Its own content is not among them.
 pub fn streams(path: &Path) -> io::Result<Vec<(String, u64)>> {
     let mut out = Vec::new();

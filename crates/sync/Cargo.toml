@@ -1,0 +1,22 @@
+[package]
+name = "sync"
+description = "Folders that are kept the same on several computers of one person, straight from one to the other."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+blake3.workspace = true
+engine.workspace = true
+if-addrs.workspace = true
+platform.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+snow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

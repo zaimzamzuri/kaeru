@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/platform", "crates/engine", "crates/link", "crates/service", "crates/cli", "apps/desktop/src-tauri"]
+members = ["crates/platform", "crates/engine", "crates/sync", "crates/link", "crates/service", "crates/cli", "apps/desktop/src-tauri"]
 # The window needs the system's web view and is built when the app is put together: cargo build -p desktop
-default-members = ["crates/platform", "crates/engine", "crates/link", "crates/service", "crates/cli"]
+default-members = ["crates/platform", "crates/engine", "crates/sync", "crates/link", "crates/service", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,14 +12,17 @@ publish = false
 [workspace.dependencies]
 platform = { path = "crates/platform" }
 engine = { path = "crates/engine" }
+sync = { path = "crates/sync" }
 link = { path = "crates/link" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 blake3 = "1"
 flate2 = "1"
+if-addrs = "0.16"
 png = "0.18"
 sha2 = "0.11"
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-blake2", "use-chacha20poly1305", "use-curve25519", "use-getrandom"] }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "io-util", "net"] }
 tempfile = "3"
 windows-sys = "0.61"
@@ -52,6 +55,18 @@ opt-level = 3
 [profile.dev.package.flate2]
 opt-level = 3
 [profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.snow]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
 opt-level = 3
 [profile.dev.package.libsqlite3-sys]
 opt-level = 2

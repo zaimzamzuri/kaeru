@@ -15,6 +15,7 @@ mod seal;
 mod session;
 mod uses;
 mod volume;
+mod watch;
 
 pub use clipboard::clipboard_files;
 pub use clips::{Clip, Heard, Picture, Watch};
@@ -29,6 +30,7 @@ pub use session::*;
 pub use uses::*;
 use volume::ask as only_ask_device;
 pub use volume::{find_volume, free_space, volume_of};
+pub use watch::{FolderWatch, random};
 
 use std::ffi::{OsStr, OsString};
 use std::io;

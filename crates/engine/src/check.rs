@@ -255,7 +255,7 @@ struct Leaf {
 pub(crate) const NOTHING: Stamp = Stamp { size: 0, modified: 0, created: 0, attributes: 0 };
 
 /// Windows' own folders on every drive. No two are ever the same, and nobody means them.
-pub(crate) const OF_WINDOWS: [&str; 2] = ["$recycle.bin", "system volume information"];
+pub const OF_WINDOWS: [&str; 2] = ["$recycle.bin", "system volume information"];
 
 /// Everything below a folder, by its path from there. None: it was stopped. Folders are only named when nothing is in them.
 fn below(root: &Path, control: &Control, now: &dyn Fn(&str)) -> Option<Vec<Leaf>> {
