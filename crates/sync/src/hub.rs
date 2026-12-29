@@ -102,10 +102,15 @@ struct Dirty {
     paths: HashMap<String, Instant>,
 }
 
-/// How fast it goes: the line, and what each file costs on top.
+/// How long something takes: what goes over the line, and what each file costs on top. While it runs, this is compared with the
+/// time that it really takes, and what is left is corrected by the same amount.
 struct Pace {
-    line: f64,
     each: f64,
+    /// Seconds that it took lately, and that it should have taken.
+    took: f64,
+    meant: f64,
+    /// So many seconds count for what was thought before. They count less and less.
+    trust: f64,
     seen: (Instant, u64, u64),
 }
 
@@ -132,7 +137,9 @@ struct Work {
     got: Arc<AtomicU64>,
     sent: AtomicU64,
     speed: Mutex<(Speed, Speed)>,
-    pace: Mutex<Pace>,
+    /// Of what comes, and of what goes.
+    pace: Mutex<(Pace, Pace)>,
+    sent_files: AtomicU64,
 }
 
 impl Work {
@@ -963,6 +970,9 @@ impl Inner {
         }
         self.up.wait(size.into(), &self.stop);
         work.sent.fetch_add(size.into(), Ordering::Relaxed);
+        if at == 0 {
+            work.sent_files.fetch_add(1, Ordering::Relaxed);
+        }
         Ok(data)
     }
 
@@ -1038,11 +1048,8 @@ impl Inner {
                 got: Arc::default(),
                 sent: AtomicU64::new(0),
                 speed: Mutex::new((Speed::new(0, Vec::new()), Speed::new(0, Vec::new()))),
-                pace: Mutex::new(Pace {
-                    line: 0.0,
-                    each: if spins { EACH_SPINNING } else { EACH },
-                    seen: (Instant::now(), 0, 0),
-                }),
+                pace: Mutex::new((Pace::new(spins), Pace::new(spins))),
+                sent_files: AtomicU64::new(0),
                 share,
             });
             let (me, its) = (self.clone(), work.clone());
@@ -1246,8 +1253,12 @@ impl Inner {
                     speed.0.look(got);
                     speed.1.look(sent);
                 }
-                if let Some(puller) = work.puller() {
-                    locked(&work.pace).learn(got, puller.files.load(Ordering::Relaxed), !puller.is_idle());
+                if let (Some(puller), Some((down, up))) = (work.puller(), self.lines(&work)) {
+                    let sends = locked(&work.tally).as_ref().is_some_and(|t| t.send.values().any(|a| a.files > 0));
+                    let (now, files) = (Instant::now(), puller.files.load(Ordering::Relaxed));
+                    let mut pace = locked(&work.pace);
+                    pace.0.learn(down, got, files, !puller.is_idle(), now);
+                    pace.1.learn(up, sent, work.sent_files.load(Ordering::Relaxed), sends, now);
                 }
                 let (last, took) = *locked(&work.counted);
                 if last.elapsed() < (took * 10).max(Duration::from_millis(400)) || !work.recount.load(Ordering::SeqCst)
@@ -1364,29 +1375,41 @@ impl Work {
 }
 
 impl Pace {
-    /// While large files come the line is measured, while small ones come what each of them costs.
-    fn learn(&mut self, bytes: u64, files: u64, busy: bool) {
+    /// After so long, what was seen counts half: a line does not stay as it is for hours.
+    const HALF: f64 = 30.0;
+
+    fn new(spins: bool) -> Pace {
+        let each = if spins { EACH_SPINNING } else { EACH };
+        Pace { each, took: 0.0, meant: 0.0, trust: 5.0, seen: (Instant::now(), 0, 0) }
+    }
+
+    /// `bytes` and `files` are all that went over so far.
+    fn learn(&mut self, line: f64, bytes: u64, files: u64, busy: bool, now: Instant) {
         let (at, b, f) = self.seen;
-        let time = at.elapsed().as_secs_f64();
-        if time < 3.0 {
+        let time = now.duration_since(at).as_secs_f64();
+        let (new, count) = (bytes.saturating_sub(b), files.saturating_sub(f));
+        if busy && (time < 1.0 || (new == 0 && count == 0)) {
             return;
         }
-        let (new, count) = ((bytes - b.min(bytes)) as f64, (files - f.min(files)) as f64);
-        self.seen = (Instant::now(), bytes, files);
-        if !busy || (new == 0.0 && count == 0.0) {
+        self.seen = (now, bytes, files);
+        if !busy {
             return;
         }
-        if count < 1.0 || new / count > 1e6 {
-            let line = (new / (time - count * self.each).max(time / 4.0)).max(1.0);
-            self.line = if self.line > 0.0 { self.line * 0.6 + line * 0.4 } else { line };
-        } else if count > 50.0 && self.line > 0.0 {
-            let each = ((time - new / self.line) / count).clamp(0.0001, 1.0);
-            self.each = self.each * 0.6 + each * 0.4;
-        }
+        // Nothing may have come for a long time because there was nothing to do.
+        let time = time.min(3.0);
+        let fade = 0.5f64.powf(time / Self::HALF);
+        self.trust *= fade;
+        self.took = self.took * fade + time;
+        self.meant = self.meant * fade + self.plain(line, new, count);
+    }
+
+    fn plain(&self, line: f64, bytes: u64, files: u64) -> f64 {
+        bytes as f64 / line.max(1.0) + files as f64 * self.each
     }
 
     fn takes(&self, line: f64, bytes: u64, files: u64) -> f64 {
-        bytes as f64 / line.max(1.0) + files as f64 * self.each
+        let wrong = (self.took + self.trust) / (self.meant + self.trust);
+        self.plain(line, bytes, files) * wrong
     }
 }
 
@@ -1929,7 +1952,7 @@ impl Inner {
             looked: s.looked,
             state,
             why,
-            left_ms: work.as_ref().filter(|_| to_do).and_then(|w| self.left(w, &partners, &get, &send)),
+            left_ms: work.as_ref().filter(|_| to_do).and_then(|w| self.left(w, &get, &send)),
             here: tally.here,
             get,
             send,
@@ -1950,25 +1973,73 @@ impl Inner {
         })
     }
 
-    /// How long it still takes. Before it begins the line was tried out; from then on it is what really comes.
-    fn left(&self, work: &Work, partners: &[PartnerView], get: &Amount, send: &Amount) -> Option<i64> {
-        let tried = partners.iter().filter_map(|p| self.conn(p.id)).map(|c| c.speed.load(Ordering::Relaxed));
+    /// How fast something comes and goes at best: as the line was tried out, and as the user and the disk allow.
+    fn lines(&self, work: &Work) -> Option<(f64, f64)> {
+        let partners = locked(&work.partners).clone();
+        let tried = partners.iter().filter_map(|p| self.conn(*p)).map(|c| c.speed.load(Ordering::Relaxed));
         let tried = tried.max().filter(|s| *s > 1)? as f64;
-        let spins = work.share.place.volume.spins == Some(true);
-        let limit = |mb: u32, line: f64| if mb == 0 { line } else { line.min(f64::from(mb) * 1e6) };
-        let tried = if spins { tried.min(SPINNING) } else { tried };
+        let tried = if work.share.place.volume.spins == Some(true) { tried.min(SPINNING) } else { tried };
         let wishes = self.wishes();
+        let limit = |mb: u32| if mb == 0 { tried } else { tried.min(f64::from(mb) * 1e6) };
+        Some((limit(wishes.down), limit(wishes.up)))
+    }
+
+    /// How long it still takes. Before it begins this is what the line gave when it was tried out; from then on it is
+    /// corrected by what really comes.
+    fn left(&self, work: &Work, get: &Amount, send: &Amount) -> Option<i64> {
+        let (down, up) = self.lines(work)?;
         let pace = locked(&work.pace);
-        let line = if pace.line > 0.0 { pace.line } else { tried };
-        let down = pace.takes(limit(wishes.down, line), get.bytes, get.files);
-        let up = {
-            let now = locked(&work.speed).1.now() as f64;
-            pace.takes(
-                limit(wishes.up, if now > 0.0 && send.bytes > 50_000_000 { now } else { tried }),
-                send.bytes,
-                send.files,
-            )
-        };
-        Some((down.max(up) * 1000.0) as i64)
+        let (get, send) = (pace.0.takes(down, get.bytes, get.files), pace.1.takes(up, send.bytes, send.files));
+        Some((get.max(send) * 1000.0) as i64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays a transfer second by second and returns how many seconds were said to be left, each time.
+    fn play(mut left: Vec<(f64, u64, u64)>, tried: f64) -> Vec<(f64, f64)> {
+        let (mut pace, begin) = (Pace::new(false), Instant::now());
+        pace.seen.0 = begin;
+        let whole = left.len();
+        let (mut bytes, mut files, mut out) = (0, 0, Vec::new());
+        left.reverse();
+        while let Some((_, b, f)) = left.pop() {
+            (bytes, files) = (bytes + b, files + f);
+            let second = whole - left.len();
+            pace.learn(tried, bytes, files, true, begin + Duration::from_secs(second as u64));
+            let (b, f) = left.iter().fold((0, 0), |sum, l| (sum.0 + l.1, sum.1 + l.2));
+            out.push((left.len() as f64, pace.takes(tried, b, f)));
+        }
+        out
+    }
+
+    #[test]
+    fn the_time_that_is_left() {
+        let near = |(real, said): (f64, f64), part: f64| (real - said).abs() <= real * part + 1.0;
+        // The line is as it was tried out, first with small files and then with large ones: it is right, and stays right.
+        let small = (0.0, 20_000_000, 470);
+        let large = (0.0, 100_000_000, 0);
+        let mixed = [vec![small; 60], vec![large; 60]].concat();
+        assert!(play(mixed.clone(), 100e6).into_iter().all(|x| near(x, 0.05)), "{:?}", play(mixed, 100e6));
+        // It is four times slower than it was when it was tried out: that is seen within half a minute, without jumping.
+        let slow = play(vec![(0.0, 25_000_000, 0); 600], 100e6);
+        assert!(near(slow[30], 0.35) && slow[90..].iter().all(|x| near(*x, 0.1)), "{slow:?}");
+        assert!(slow.windows(2).all(|w| w[1].1 < w[0].1 * 1.25), "{slow:?}");
+        // It begins well and becomes slow in the middle.
+        let later = play([vec![large; 120], vec![(0.0, 10_000_000, 0); 600]].concat(), 100e6);
+        assert!(later[330..].iter().all(|x| near(*x, 0.15)), "{later:?}");
+    }
+
+    #[test]
+    fn nothing_to_do_is_not_slow() {
+        let (mut pace, begin) = (Pace::new(false), Instant::now());
+        let at = |s: u64| begin + Duration::from_secs(s);
+        pace.seen.0 = begin;
+        pace.learn(100e6, 0, 0, false, at(1));
+        pace.learn(100e6, 0, 0, true, at(5000));
+        pace.learn(100e6, 1000, 1, true, at(5001));
+        assert!(pace.takes(100e6, 1_000_000_000, 0) < 20.0);
     }
 }
