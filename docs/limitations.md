@@ -17,6 +17,15 @@
 - **A backup on the same disk helps against mistakes, not against a broken disk.** Kaeru says so where it finds it.
 - **Whoever can write to the drive can also change a backup.** Files in it are write-protected against mistakes. A check finds what was changed, and the next run copies it again if the original is still there.
 - **On drives without hard links (exFAT, FAT32) a date holds only what was new.** Kaeru puts it together when it restores. By hand you have to look in older dates too, and `Read me.txt` says so. This was tested by switching hard links off, not on such a drive.
+- **Folders are kept the same only while Kaeru runs on both computers.** Whoever was away catches up afterwards.
+- **There is no way through the internet.** The computers have to be in the same network, or in a private tunnel such as a VPN.
+- **Sync was tried with two and three copies of Kaeru on one computer.** Two real computers, finding each other in a real network and Windows' question about the firewall are not tried yet.
+- **Sync copies contents, names, times and attributes.** Permissions and extra streams stay behind. If only the time of a file changes, nobody else hears of it. Links and files that are only online are left out.
+- **What you change in a folder that only takes stays here.** It is neither sent nor undone, until somebody changes the same file elsewhere.
+- **USB drives are looked at every ten minutes** and not listened to, so that Windows can let go of them.
+- **A file that another program holds open** is taken over when it is free. Until then it says so.
+- **Sync is no backup.** A mistake goes to the other computers too. Old versions stay in `.kaeru\old` for 30 days, as long as nobody removes them.
+- **Sync on drives without hard links (exFAT, FAT32)** was tested by switching hard links off, not on such a drive.
 - **The clipboard history listens only while Kaeru runs.** It keeps at most 32 MB of one entry, and of a program's own formats only text, its looks, pictures and names of files.
 - **What looks like a password is guessed.** A password made of plain words is not hidden. Leave out the program it comes from, or pause.
 - **A program can be left out only if Windows still knows it** when something was copied. Some close too quickly for that.

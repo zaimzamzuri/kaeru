@@ -10,7 +10,7 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | Clipboard history with search, pictures and pinned entries | **done** |
 | Report about duplicates, hidden folders | **done** |
 | Backups with every version, restore and an estimate of the time | **done**, our own ([decision 6](decisions/0006-backups-of-our-own.md)); to drives of this computer |
-| Folders in step between your own computers | next, our own |
+| The same folder on your own computers | **done**, our own ([decision 9](decisions/0009-the-same-folder-on-several-computers.md)); two copies of Kaeru on one computer were tried, not two computers yet |
 | A page for the phone, a program for Linux, control for AI agents | planned |
 
 ## What it will not be

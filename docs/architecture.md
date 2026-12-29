@@ -9,6 +9,7 @@
                 |
        kaeru-service.exe
        crates/engine     queue, copying, notes (SQLite)
+       crates/sync       other computers (only when switched on)
        crates/platform   Windows: files, disks, clipboard
 ```
 
@@ -16,6 +17,7 @@
 | --- | --- |
 | `crates/platform` | everything that is particular to Windows, and nearly all unsafe code |
 | `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
+| `crates/sync` | the same folder on several computers: `hub` looks after everything, `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
 | `crates/link` | the pipe and its messages |
 | `crates/service` | the program that owns the jobs |
 | `crates/cli` | the command line and `kaeru bench` |
@@ -44,6 +46,20 @@ It is a job like any other, so the queue, pauses, crashes, drives that go and fu
 
 `estimate.rs` counts the files and copies some of them to the drive and back to measure it. A check reads a date and compares it with its list. What is damaged is noted in `backup.json`, and the next run copies it again.
 
+## The same folder on several computers
+
+`crates/sync` has a database of its own, `sync.db`: what is in every shared folder here, and what the others said about theirs. [Decision 9](decisions/0009-the-same-folder-on-several-computers.md) says who may do what.
+
+1. `scan` looks at everything once and then only at what Windows names. New files are read for the sums of their blocks. A change counts when the file has been quiet for three seconds.
+2. Every change gets the next number of the list. The other side gets what is new since the number it knows, so after a break nothing is told twice. If a list was lost it gets a new name, and everything is told once more.
+3. `tally` compares what is here with what the others have, and `decide` says for one name: nothing, only take over the name or the time, or fetch it. How often each computer changed the file tells which version is newer.
+4. `pull` fetches: up to sixteen small files at a time, and a large one beside them. Every block is compared with its sum. Blocks that are here already, in an older version or under another name, are not fetched. The finished part gets its times, is flushed, and then gets its name in one step.
+5. Before anything changes in the folder, its mark `.kaeru\folder.json` is looked at: only the drive with this very folder counts.
+
+Everyone fetches for themselves, and nobody writes on another computer. An answer never contains a path from outside the folder: every name is checked on the way in and on the way out.
+
+For tests `KAERU_LISTEN=127.0.0.1:0` lets it listen on this computer only and look for nobody.
+
 ## What was copied
 
 `platform::Watch` hears that the clipboard has changed, `engine/clips.rs` decides whether it is wanted, seals it and keeps it in `clips\clips.db`, a database of its own beside the notes. What is larger than 256 KB is a sealed file beside it. The list is in memory, so a search takes no time. [Decision 8](decisions/0008-what-was-copied.md) says who can read it.
@@ -67,4 +83,4 @@ One JSON value on each line. `{"id":1,"cmd":"jobs","args":{}}` gets `{"id":1,"ok
 
 ## When the service runs
 
-It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. A backup that comes by itself keeps it running. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.
+It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. A backup that comes by itself keeps it running, and so does sync. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.
