@@ -11,7 +11,7 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Never shows half a file.** A copy has a hidden name of its own until it is whole. What was there before stays untouched until then.
 - **Moves without risk.** An original is removed only after its copy was read again from the disk, compared, and has its final name.
 - **Keeps every version.** A backup is a folder for each date with ordinary files in it, readable on any computer without Kaeru. What did not change takes no room. Jump from date to date, find a file, and bring it back beside the one you have or where it was. Before the first one starts you see how many GB there are, how fast the drive really is and how long it takes.
-- **Keeps folders the same on your computers.** They talk straight to each other in your own network, sealed, without an account or a server. Connect them once with a code, share a folder, and see how many GB go which way and how long that takes before you press Start. What is replaced is kept as an old version, and what was changed on two computers is kept twice. It is off until you turn it on.
+- **Keeps folders the same on your computers.** They talk straight to each other in your own network, sealed, without an account or a server. Connect them once with a code, share a folder, and see how many GB go which way and how long that takes before you press Start. What is replaced is kept as an old version, and what was changed on two computers is kept twice. It is off until you turn it on. This part also runs on a Mac.
 - **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
 - **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
 - **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
@@ -51,6 +51,19 @@ kaeru sync share D:\work Laptop
 
 Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port. Only sync does, when you switch it on, and it talks only to computers that you connected with a code.
 
+## On a Mac
+
+There Kaeru keeps folders the same, with your Windows computers and with other Macs, and nothing else yet: no window, no copying, no backups. Put `kaeru-service` into a folder and `kaeru-cli` as `kaeru` into a folder `bin` inside it.
+
+```
+kaeru sync on
+kaeru sync code                 shows a code; type it on the other computer
+kaeru sync take 1 ~/work
+kaeru sync start 1
+```
+
+Its notes are in `~/Library/Application Support/Kaeru`. It does not start by itself after a restart: any `kaeru sync` starts it. If Windows' firewall holds Kaeru back, show the code on the Mac and type it on the Windows computer.
+
 ## Good to know
 
 - If Windows' *Controlled folder access* is on, it keeps new programs from writing into Documents, Pictures and similar folders. Allow `kaeru-service.exe` in Windows Security to copy into them.
@@ -68,12 +81,14 @@ cargo build --release --workspace
 
 Put `Kaeru.exe` and `kaeru-service.exe` from `target\release` into one folder, and `kaeru-cli.exe` as `kaeru.exe` into a folder `bin` inside it. With the GNU toolchain `WebView2Loader.dll` has to be beside `Kaeru.exe` too.
 
+On a Mac: `cargo build --release -p service -p cli`.
+
 ## Check it
 
 ```
 cargo test --workspace
 ```
 
-The tests make their own files in the folder for temporary files. They kill the program at every single step of a copy and look whether everything still arrives. Sync is tried with two and three copies on this computer that talk over `127.0.0.1`, with random changes and sudden ends. To try moves between two real drives, set `KAERU_TEST_DRIVE` to a folder on another drive that tests may use.
+The tests make their own files in the folder for temporary files. They kill the program at every single step of a copy and look whether everything still arrives. Sync is tried with two and three copies on this computer that talk over `127.0.0.1`, with random changes and sudden ends. On a Mac test `platform`, `link`, `sync` and `cli`; the rest is only there on Windows. To try moves between two real drives, set `KAERU_TEST_DRIVE` to a folder on another drive that tests may use.
 
 [How it is built](docs/architecture.md) · [Why it is built like that](docs/decisions/)

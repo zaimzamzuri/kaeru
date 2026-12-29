@@ -19,7 +19,12 @@
 - **On drives without hard links (exFAT, FAT32) a date holds only what was new.** Kaeru puts it together when it restores. By hand you have to look in older dates too, and `Read me.txt` says so. This was tested by switching hard links off, not on such a drive.
 - **Folders are kept the same only while Kaeru runs on both computers.** Whoever was away catches up afterwards.
 - **There is no way through the internet.** The computers have to be in the same network, or in a private tunnel such as a VPN.
-- **Sync was tried with two and three copies of Kaeru on one computer.** Two real computers, finding each other in a real network and Windows' question about the firewall are not tried yet.
+- **Sync was tried between one Windows computer and one Mac** in a home network, and with two and three copies of Kaeru on one computer. Two Windows computers, a VPN and large networks were not tried.
+- **While Windows' firewall holds Kaeru back, this computer cannot be called.** It calls the others itself, and then everything goes in both directions. Between two computers that are both held back, one of them has to allow Kaeru.
+- **On a Mac there is only sync,** on the command line. No window, no copying, no backups, and it does not start by itself after a restart.
+- **Between a Mac and Windows** the Finder's tags and extended attributes, links and the mark that makes a file a program do not go along. A program on a Mac stays one when a new version of it comes. An app of the Mac is a folder with links in it, so do not put apps into a shared folder.
+- **Names that Windows cannot have,** such as `a:b.txt` or `con.txt`, stay on the Mac, and Kaeru names them there.
+- **On a Mac the key of the computer is not sealed.** It lies in a folder that only this user can open, as the keys of `ssh` do.
 - **Sync copies contents, names, times and attributes.** Permissions and extra streams stay behind. If only the time of a file changes, nobody else hears of it. Links and files that are only online are left out.
 - **What you change in a folder that only takes stays here.** It is neither sent nor undone, until somebody changes the same file elsewhere.
 - **USB drives are looked at every ten minutes** and not listened to, so that Windows can let go of them.
@@ -38,4 +43,4 @@
 - **Network drives** use the same steps, but were not part of the measurements and the crash tests.
 - **The entries in Explorer are under "Show more options"** on Windows 11. Being in the first menu needs a signed package.
 - **The programs are not signed,** so Windows may ask before it starts them.
-- Windows only, 64 bit.
+- Windows, 64 bit. Sync also on a Mac with Apple's own processor.

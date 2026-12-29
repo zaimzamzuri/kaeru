@@ -13,7 +13,16 @@ The drives were in use and partly full, so take these as what they are: one comp
 
 ## The same folder on several computers
 
-Measured on 29 December 2026 with two Kaeru services on the same computer, which spoke to each other over 127.0.0.1, both folders on one SATA SSD. **No network is in these numbers.** Between two computers, the network is usually the slowest part: a cable of 1 Gbit/s carries at most about 110 MB/s.
+**Between two computers.** Measured on 29 December 2026 in a home network: a Windows computer on a cable and a Mac mini (M1) on the wireless network. For comparison, 262 MB sent through `ssh` at the same place ran at 65 and 73 MB/s.
+
+| What | Size | Said before Start | Took | Speed |
+| --- | ---: | ---: | ---: | ---: |
+| Windows → Mac: 1,507 files, one of them 315 MB | 371 MB | 10 s | 5.4 s | 69 MB/s |
+| Mac → Windows: 803 files, one of them 210 MB, made while both were connected | 214 MB | | 7.3 s, 3 of them waiting until the files are quiet | |
+
+Afterwards all files had the same names, sizes, times and SHA-256 sums on both. A large file that only got another name took no traffic. When Kaeru was ended in the middle of a file of 252 MB, on either side, only the rest went over the network after the new start.
+
+**On one computer.** Measured on 29 December 2026 with two Kaeru services on the same computer, which spoke to each other over 127.0.0.1, both folders on one SATA SSD. **No network is in these numbers.** Between two computers, the network is usually the slowest part: a cable of 1 Gbit/s carries at most about 110 MB/s.
 
 | What | Size | Said before Start | Took | Speed |
 | --- | ---: | ---: | ---: | ---: |

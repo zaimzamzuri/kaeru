@@ -4,18 +4,18 @@
  Kaeru.exe             bin\kaeru.exe
  window, frog          command line
       \                    /
-       lines of JSON through a named pipe,
-       open for this user only
+       lines of JSON through a named pipe
+       (on a Mac a socket), open for this user only
                 |
        kaeru-service.exe
        crates/engine     queue, copying, notes (SQLite)
        crates/sync       other computers (only when switched on)
-       crates/platform   Windows: files, disks, clipboard
+       crates/platform   Windows and macOS: files, disks, clipboard
 ```
 
 | Folder | What is in it |
 | --- | --- |
-| `crates/platform` | everything that is particular to Windows, and nearly all unsafe code |
+| `crates/platform` | everything that is particular to a system, in `windows` and `macos`, and nearly all unsafe code |
 | `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
 | `crates/sync` | the same folder on several computers: `hub` looks after everything, `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
 | `crates/link` | the pipe and its messages |
@@ -57,6 +57,10 @@ It is a job like any other, so the queue, pauses, crashes, drives that go and fu
 5. Before anything changes in the folder, its mark `.kaeru\folder.json` is looked at: only the drive with this very folder counts.
 
 Everyone fetches for themselves, and nobody writes on another computer. An answer never contains a path from outside the folder: every name is checked on the way in and on the way out.
+
+**Names.** Between computers a path is always written `a\b`, with an ä as one letter. Two names are the same when they are the same in small letters. On the drive a file keeps the name that it has there: for Windows an ä of one letter and an ä of two are different names, for a Mac they are one.
+
+**Finding each other.** First a question goes to everybody in the network. If that finds nobody, each of the 254 addresses around is asked once: while Windows' firewall holds Kaeru back, an answer only gets in from where the question went.
 
 For tests `KAERU_LISTEN=127.0.0.1:0` lets it listen on this computer only and look for nobody.
 

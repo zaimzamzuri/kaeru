@@ -49,14 +49,29 @@ pub fn answer(socket: &UdpSocket, sign: &Sign) -> io::Result<()> {
     Ok(())
 }
 
-/// Where to call: from each address of this computer into the network that belongs to it.
-pub fn everywhere(port: u16) -> Vec<(Ipv4Addr, SocketAddr)> {
+/// From which address of this computer to ask, and whom.
+pub type Way = (Ipv4Addr, Vec<SocketAddr>);
+
+/// Everybody at once: from each address of this computer into the network that belongs to it.
+pub fn everywhere(port: u16) -> Vec<Way> {
     let all = get_if_addrs().unwrap_or_default().into_iter().filter_map(|i| match i.addr {
         // A tunnel to a single computer has nobody else in it.
         IfAddr::V4(a) if !a.ip.is_loopback() && a.prefixlen < 31 => Some((a.ip, a.broadcast?)),
         _ => None,
     });
-    all.filter(|(ip, _)| is_near((*ip).into())).take(NETWORKS).map(|(ip, all)| (ip, (all, port).into())).collect()
+    let near = all.filter(|(ip, _)| is_near((*ip).into())).take(NETWORKS);
+    near.map(|(ip, all)| (ip, vec![(all, port).into()])).collect()
+}
+
+/// One address after the other. While Windows' firewall holds Kaeru back, an answer only gets in from where the question went.
+/// Some wireless networks do not pass on questions to everybody either. In a large network these are the 254 around this one.
+pub fn one_by_one(port: u16) -> Vec<Way> {
+    everywhere(port).into_iter().map(|(ip, _)| (ip, around(ip).map(|to| (to, port).into()).collect())).collect()
+}
+
+fn around(ip: Ipv4Addr) -> impl Iterator<Item = Ipv4Addr> {
+    let [a, b, c, own] = ip.octets();
+    (1..255).filter(move |d| *d != own).map(move |d| Ipv4Addr::new(a, b, c, d))
 }
 
 /// Where the user's other computers can reach this one.
@@ -77,10 +92,10 @@ pub fn addresses() -> Vec<Ipv4Addr> {
 }
 
 /// Everybody who answers within `wait`, each once.
-pub fn look(places: &[(Ipv4Addr, SocketAddr)], wait: Duration) -> Vec<Found> {
+pub fn look(ways: &[Way], wait: Duration) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
     std::thread::scope(|s| {
-        let asked: Vec<_> = places.iter().map(|(from, to)| s.spawn(move || ask(*from, *to, wait))).collect();
+        let asked: Vec<_> = ways.iter().map(|(from, to)| s.spawn(move || ask(*from, to, wait))).collect();
         for some in asked {
             for one in some.join().ok().and_then(Result::ok).unwrap_or_default() {
                 if !found.iter().any(|f| f.mark == one.mark) {
@@ -92,7 +107,7 @@ pub fn look(places: &[(Ipv4Addr, SocketAddr)], wait: Duration) -> Vec<Found> {
     found
 }
 
-fn ask(from: Ipv4Addr, to: SocketAddr, wait: Duration) -> io::Result<Vec<Found>> {
+fn ask(from: Ipv4Addr, to: &[SocketAddr], wait: Duration) -> io::Result<Vec<Found>> {
     let socket = UdpSocket::bind((from, 0))?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(Duration::from_millis(100)))?;
@@ -106,8 +121,15 @@ fn ask(from: Ipv4Addr, to: SocketAddr, wait: Duration) -> io::Result<Vec<Found>>
     while began.elapsed() < wait {
         // Messages of this kind may get lost, above all over a wireless network. So it is asked more than once.
         if began.elapsed() >= again {
-            let _ = socket.send_to(&question, to);
-            again = began.elapsed() + Duration::from_millis(300);
+            for some in to.chunks(32) {
+                for one in some {
+                    let _ = socket.send_to(&question, one);
+                }
+                if to.len() > 1 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            again = began.elapsed() + Duration::from_millis(if to.len() > 1 { 800 } else { 300 });
         }
         let Ok((size, from)) = socket.recv_from(&mut answer) else { continue };
         let Some(inside) = answer[..size].strip_prefix(&expected[..]).filter(|_| is_near(from.ip())) else { continue };
@@ -144,7 +166,14 @@ fn an_answer_to_the_right_question() {
     short.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
     short.send_to(QUESTION, at).unwrap();
     assert!(short.recv_from(&mut [0; SIZE]).is_err());
-    let found = look(&[(here, at)], Duration::from_millis(250));
+    let found = look(&[(here, vec![at])], Duration::from_millis(250));
     assert_eq!(found, [Found { at: (here, 4711).into(), mark: sign.mark, open: true }]);
     answers.join().unwrap();
+}
+
+#[test]
+fn one_after_the_other() {
+    let all: Vec<_> = around(Ipv4Addr::new(192, 168, 0, 6)).collect();
+    assert_eq!((all.len(), all[0], all[252]), (253, Ipv4Addr::new(192, 168, 0, 1), Ipv4Addr::new(192, 168, 0, 254)));
+    assert!(!all.contains(&Ipv4Addr::new(192, 168, 0, 6)));
 }

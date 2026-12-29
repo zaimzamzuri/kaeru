@@ -423,6 +423,13 @@ fn what_other_computers_cannot_have() {
     std::fs::write(a.files().join("what?.txt"), "odd").unwrap();
     a.write("run.sh", "#!/bin/sh");
     b.wait("the good one", |_| b.read("run.sh") == "#!/bin/sh");
+    // It is said at once, and it is over when the folder goes that it is in.
+    std::fs::create_dir(a.files().join("odd")).unwrap();
+    std::fs::write(a.files().join("odd/a:b.txt"), "odd").unwrap();
+    a.wait("said at once", |v| v["shares"][0]["problems"] == 2);
+    std::fs::rename(a.files().join("odd"), dir.path().join("odd")).unwrap();
+    a.wait("over", |v| v["shares"][0]["problems"] == 1);
+    b.wait("it goes there too", |_| !b.at("odd").exists());
     a.call("share_look", json!({ "id": a.share()["id"] }));
     a.wait("two problems", |v| v["shares"][0]["problems"] == 2);
     let told = problems(&a);

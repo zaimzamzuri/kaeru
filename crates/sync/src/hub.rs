@@ -44,6 +44,8 @@ const MOST_ASKED: usize = 8192;
 const MOST_FOLDERS: usize = 1000;
 /// A drive on a cable is not listened to, because then Windows would not let go of it. It is looked at this often.
 const CABLE: Duration = Duration::from_secs(600);
+/// So often it is asked from address to address who is there, while a computer is missing.
+const GO_AROUND: Duration = Duration::from_secs(600);
 /// What a small file costs next to its bytes. It is corrected while files are coming.
 const EACH: f64 = 0.0017;
 const EACH_SPINNING: f64 = 0.012;
@@ -169,6 +171,8 @@ struct Inner {
     calls: Mutex<HashMap<i64, (bool, Instant, u32)>>,
     found: Mutex<Vec<Found>>,
     looked_around: Mutex<Option<Instant>>,
+    /// The same from address to address.
+    went_around: Mutex<Option<Instant>>,
     greetings: AtomicUsize,
     code: Mutex<Option<Code>>,
     works: Mutex<HashMap<i64, (Arc<Work>, Option<JoinHandle<()>>)>>,
@@ -331,6 +335,7 @@ impl Hub {
             calls: Mutex::default(),
             found: Mutex::default(),
             looked_around: Mutex::default(),
+            went_around: Mutex::default(),
             greetings: AtomicUsize::new(0),
             code: Mutex::default(),
             works: Mutex::default(),
@@ -619,7 +624,21 @@ impl Inner {
         *last = Some(Instant::now());
         let me = self.clone();
         spawn("look", move || {
-            let found = find::look(&find::everywhere(me.wishes().port), Duration::from_millis(1200));
+            let port = me.wishes().port;
+            let mut found = find::look(&find::everywhere(port), Duration::from_millis(1200));
+            let devices = me.index.devices().unwrap_or_default();
+            let all = devices
+                .iter()
+                .all(|d| d.paused || me.conn(d.n).is_some() || found.iter().any(|f| f.mark == d.key.mark()));
+            let now = !all && {
+                let mut last = locked(&me.went_around);
+                let now = last.is_none_or(|l| l.elapsed() > GO_AROUND);
+                *last = if now { Some(Instant::now()) } else { *last };
+                now
+            };
+            if now {
+                found.extend(find::look(&find::one_by_one(port), Duration::from_millis(1500)));
+            }
             *locked(&me.found) = found;
             // Whoever was found is called at once.
             for device in me.index.devices().unwrap_or_default() {
@@ -1192,7 +1211,12 @@ impl Inner {
             let seen = if everything {
                 ground.look_at_all().inspect(|_| locked(&work.missed).clear())
             } else if !paths.is_empty() {
-                locked(&work.missed).retain(|p, _| !paths.contains(p));
+                locked(&work.missed).retain(|p, _| {
+                    // Those in a folder that went are no problem any more.
+                    let below = |of: &String| p.strip_prefix(of.as_str()).is_some_and(|rest| rest.starts_with('\\'));
+                    let is_there = || std::fs::symlink_metadata(platform::long(&names::at(&ground.root, p))).is_ok();
+                    !paths.contains(p) && (!paths.iter().any(below) || is_there())
+                });
                 ground.look_at(&paths)
             } else {
                 Ok(Outcome::default())
@@ -1514,10 +1538,17 @@ impl Inner {
             return Err("A code has twelve letters and digits, such as K7QF-2M9X-TR4H.".into());
         }
         let places: Vec<SocketAddr> = if at.trim().is_empty() {
-            let found = find::look(&find::everywhere(self.wishes().port), Duration::from_millis(2500));
-            let open: Vec<_> = found.into_iter().filter(|f| f.open && f.mark != self.me.key.mark()).collect();
+            let port = self.wishes().port;
+            let look = |ways: Vec<find::Way>, wait| {
+                let found = find::look(&ways, Duration::from_millis(wait)).into_iter();
+                found.filter(|f| f.open && f.mark != self.me.key.mark()).collect::<Vec<_>>()
+            };
+            let mut open = look(find::everywhere(port), 1200);
             if open.is_empty() {
-                return Err("No computer that shows a code was found in this network. Type its address as well.".into());
+                open = look(find::one_by_one(port), 2000);
+            }
+            if open.is_empty() {
+                return Err("No computer that shows a code was found in this network. A firewall can be the reason. Then show the code on this computer and type it on the other one.".into());
             }
             open.iter().map(|f| f.at).collect()
         } else {

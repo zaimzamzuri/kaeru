@@ -161,7 +161,14 @@ impl Ground {
         let mut out = Outcome::default();
         let (mut walk, mut gone) = (Walk::default(), Vec::new());
         for path in paths {
-            if !names::is_sound(path) || self.is_left_out(path) {
+            if self.is_left_out(path) {
+                continue;
+            }
+            if !names::is_sound(path) {
+                let meta = std::fs::symlink_metadata(long(&names::at(&self.root, path)));
+                if !self.is_ours(path) && meta.is_ok_and(|m| !platform::is_link(&m) && (m.is_file() || m.is_dir())) {
+                    out.missed.insert(path.clone(), ODD_NAME.into());
+                }
                 continue;
             }
             let Ok(full) = names::below(&self.root, path) else { continue };
@@ -231,6 +238,10 @@ impl Ground {
         let mut ends = path.match_indices('\\').map(|(at, _)| at).chain([path.len()]);
         let first = path.split('\\').next().unwrap_or_default().to_lowercase();
         self.is_of_the_system(&first) || ends.any(|at| self.leaves_out(&path[..at]))
+    }
+
+    fn is_ours(&self, path: &str) -> bool {
+        path.split('\\').any(|name| name.eq_ignore_ascii_case(OURS))
     }
 
     /// Something at the top of a drive that the system keeps there for itself.
