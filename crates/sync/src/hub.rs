@@ -1,7 +1,9 @@
 //! Keeps everything together: the computers, the folders, and the threads that work for them.
 
+mod clip;
 mod send;
 
+use crate::clipboard::Clipboard;
 use crate::find::{self, Found, Sign};
 use crate::greet::{self, Keeper};
 use crate::index::{Device, Index, Share, new_number};
@@ -14,6 +16,7 @@ use crate::talk::{Conn, Limit};
 use crate::tally::{Amount, Tally, tally};
 use crate::words::{Folder, Want, Way, Word};
 use crate::{PORT, Trouble, is_near, locked, tidy};
+pub use clip::ClipView;
 pub use send::ParcelView;
 
 use engine::leave::{Leave, usual};
@@ -61,6 +64,7 @@ pub struct Setup {
     pub listen: Option<SocketAddr>,
     /// The name of this computer.
     pub computer: String,
+    pub clipboard: Option<Arc<dyn Clipboard>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -203,6 +207,7 @@ struct Inner {
     changed: AtomicBool,
     kick: (Mutex<bool>, Condvar),
     post: send::Post,
+    clipping: clip::Clipping,
     listeners: Mutex<Vec<mpsc::Sender<Value>>>,
 }
 
@@ -312,6 +317,11 @@ pub struct View {
     pub offers: Vec<OfferView>,
     /// What is sent once, the newest first.
     pub parcels: Vec<ParcelView>,
+    /// What was copied on other computers and waits for a click here, the newest first.
+    pub clips: Vec<ClipView>,
+    /// There is a clipboard here, and it can say by itself that something was copied.
+    pub clipboard: bool,
+    pub hears_copies: bool,
     /// Where it goes if nothing else is said.
     pub inbox_now: String,
 }
@@ -371,6 +381,7 @@ impl Hub {
             changed: AtomicBool::new(true),
             kick: Default::default(),
             post: Default::default(),
+            clipping: Default::default(),
             listeners: Mutex::default(),
         });
         inner.set_limits();
@@ -398,6 +409,7 @@ impl Hub {
             return;
         }
         i.wake();
+        i.end_clips();
         i.end_net();
         for work in i.all_works() {
             work.end();
@@ -446,6 +458,13 @@ impl Hub {
             "send_take" => i.send_take(id()?, args),
             "send_stop" => i.send_stop(id()?),
             "send_clear" => i.send_clear(args),
+            "send_clip" => return i.send_clip(args),
+            "send_clip_take" => i.take_clip(id()?),
+            "send_clip_drop" => {
+                i.drop_clip(given(args, "id")?);
+                Ok(())
+            }
+            "send_clip_look" => return i.look_at_clip(id()?),
             "send_problems" => return value(i.send_problems(id()?)?),
             _ => return Err(format!("\"{what}\" is not known.")),
         };
@@ -527,6 +546,7 @@ impl Inner {
             }
             self.match_works(on);
             self.look_after_post();
+            self.follow_clips(on);
             let over = locked(&self.code).as_ref().is_some_and(|c| c.until <= Instant::now());
             if over {
                 *locked(&self.code) = None;
@@ -791,6 +811,7 @@ impl Inner {
                     }
                 }
                 Word::Parcel { id, say } => self.hear_parcel(&conn, &id, say),
+                Word::Clip { auto } => self.hear_clip(&conn, auto, data),
                 Word::Ask { id, want } => {
                     if waiting.fetch_add(1, Ordering::Relaxed) >= MOST_ASKED || ask.send((id, want)).is_err() {
                         break;
@@ -1630,6 +1651,9 @@ impl Inner {
         {
             *wish = given::<Option<bool>>(args, name)?.unwrap_or(*wish);
         }
+        if device.clips_out && !self.setup.clipboard.as_ref().is_some_and(|c| c.can_listen()) {
+            return Err("This computer can send its clipboard only when you say so.".into());
+        }
         self.index.set_device(&device)?;
         if device.paused
             && let Some(conn) = self.conn(id)
@@ -1644,6 +1668,7 @@ impl Inner {
     fn forget_device(&self, id: i64) -> Result<()> {
         self.index.device(id)?;
         self.forget_post(id);
+        self.forget_clips(id);
         self.index.forget_device(id)?;
         if let Some(conn) = locked(&self.conns).remove(&id) {
             conn.close();
@@ -1909,6 +1934,9 @@ impl Inner {
             shares: shares.iter().map(|s| self.share_view(s, &devices, wishes.on)).collect::<Result<_>>()?,
             parcels: self
                 .parcel_views(|n| devices.iter().find(|d| d.n == n).map(|d| d.name.clone()).unwrap_or_default()),
+            clips: self.clip_views(|n| devices.iter().find(|d| d.n == n).map(|d| d.name.clone()).unwrap_or_default()),
+            clipboard: self.setup.clipboard.is_some(),
+            hears_copies: self.setup.clipboard.as_ref().is_some_and(|c| c.can_listen()),
             inbox_now: self.inbox().map(|p| p.display().to_string()).unwrap_or_default(),
             devices: devices.into_iter().map(|d| self.device_view(d)).collect(),
             offers,

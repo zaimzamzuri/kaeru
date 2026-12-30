@@ -178,6 +178,11 @@ fn look(most: usize, by: Option<By>) -> io::Result<Option<Heard>> {
     })
 }
 
+/// What is in the clipboard right now, whoever has put it there. None: nothing that is worth anything.
+pub fn copied_now(most: usize) -> io::Result<Option<Heard>> {
+    look(most, None)
+}
+
 fn taken(most: usize) -> Result<Clip, ()> {
     let mut clip = Clip::default();
     if has(CF_HDROP.into()) {

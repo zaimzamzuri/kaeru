@@ -16,6 +16,7 @@ fn as_b() {
         data: PathBuf::from(dir).join("notes"),
         listen: Some(([127, 0, 0, 1], port).into()),
         computer: "B".into(),
+        clipboard: None,
     };
     let _hub = sync::Hub::open(setup).unwrap();
     std::thread::sleep(Duration::from_secs(20));

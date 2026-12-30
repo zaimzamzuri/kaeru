@@ -6,6 +6,7 @@
 //!
 //! Nothing here opens the network before the user has switched it on.
 
+pub mod clipboard;
 pub mod find;
 pub mod greet;
 pub mod hub;

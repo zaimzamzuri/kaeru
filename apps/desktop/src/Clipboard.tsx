@@ -1,20 +1,23 @@
-import { Pause, Pin, Play, Trash2 } from "lucide-react";
+import { Pause, Pin, Play, Send as Plane, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Try } from "./App";
 import { ask } from "./bridge";
 import { about, Look, useClips, useKeys } from "./clips";
 import { size } from "./format";
 import { Frog } from "./Frog";
-import type { Clip, ClipKind, ClipWishes } from "./types";
+import { SendClip } from "./Send";
+import type { Clip, ClipKind, ClipWishes, Sync } from "./types";
 
 const KINDS: [ClipKind | null, string][] = [[null, "All"], ["text", "Text"], ["link", "Links"], ["picture", "Pictures"], ["files", "Files"]];
 
-export function Clipboard({ wishes, keysWrong, attempt }: { wishes: ClipWishes; keysWrong: string | null; attempt: Try }) {
+export function Clipboard({ wishes, sync, keysWrong, attempt }: { wishes: ClipWishes; sync: Sync | null; keysWrong: string | null; attempt: Try }) {
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<ClipKind | null>(null);
   const [sure, setSure] = useState(false);
   /** The entry that was just taken. */
   const [taken, setTaken] = useState<number | null>(null);
+  /** The entry that goes to another computer. */
+  const [goes, setGoes] = useState<number | null>(null);
   const [whole, setWhole] = useState<Record<number, string>>({});
   const { list, wrong, more } = useClips(search, kind);
   const field = useRef<HTMLInputElement>(null);
@@ -80,6 +83,7 @@ export function Clipboard({ wishes, keysWrong, attempt }: { wishes: ClipWishes; 
               <div className="actions">
                 {(c.hidden || c.more) && c.kind !== "files" && (whole[c.id] === undefined ? <button className="quiet" onClick={() => show(c)}>{c.hidden ? "Show" : "Show all"}</button> : <button className="quiet" onClick={() => hide(c)}>Less</button>)}
                 {c.rich && <button className="quiet" title="Without its colours and sizes" onClick={() => take(c, true)}>Plain text</button>}
+                {sync && <button className="icon quiet" aria-label="Send to another computer" title="Send to another computer" onClick={() => setGoes(c.id)}><Plane size={16} /></button>}
                 <button className="icon quiet pin" aria-label="Pin" aria-pressed={c.pinned} title={c.pinned ? "Pinned. Click to let it go" : "Pin: it stays on top and is never cleared"} onClick={() => pin(c)}><Pin size={16} /></button>
                 <button className="icon quiet" aria-label="Delete" title="Delete" onClick={() => remove(c)}><Trash2 size={16} /></button>
               </div>
@@ -89,6 +93,7 @@ export function Clipboard({ wishes, keysWrong, attempt }: { wishes: ClipWishes; 
       ))}
       {list && list.found > clips.length && <p className="about"><button onClick={more}>Show more</button></p>}
       {list && list.all > 0 && <p className="about">{list.all.toLocaleString()} {list.all === 1 ? "entry" : "entries"}, {size(list.bytes)}.{wishes.keys && !keysWrong && ` ${wishes.keys} opens a small list over any program.`}</p>}
+      {goes !== null && sync && <SendClip id={goes} sync={sync} attempt={attempt} close={() => setGoes(null)} />}
     </div>
   );
 }

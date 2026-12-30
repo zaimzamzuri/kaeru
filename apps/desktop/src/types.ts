@@ -91,12 +91,21 @@ export type Share = {
 /** Another computer. `at` is where it was the last time, `fixed` where the user says it is. */
 export type Device = {
   id: number; name: string; mark: string; connected: boolean; paused: boolean; at: string; fixed: string; seen: number | null; speed: number;
+  /** Its files come without a question. What is copied here goes there by itself. What it sends goes into the clipboard here. */
+  takes: boolean; clips_out: boolean; clips_in: boolean;
 };
 export type Offer = { device: number; name: string; folder: string; label: string; files: number; bytes: number; known: boolean };
-export type SyncWishes = { name: string; port: number; find: boolean; up: number; down: number; minutes: number; quiet: number };
+export type SyncWishes = { name: string; port: number; find: boolean; up: number; down: number; minutes: number; quiet: number; inbox: string };
+/** Something that is sent once. `inbox`: where it goes if nothing else is chosen. */
+export type Parcel = {
+  id: number; out: boolean; device: number; name: string; label: string; files: number; bytes: number; here_files: number; here_bytes: number; missed: number;
+  stage: "counting" | "asked" | "going" | "done" | "refused" | "stopped"; why: string; to: string; now: string; speed: number; left_ms: number | null; made: number; ended: number | null; inbox?: string;
+};
+/** Something that was copied on another computer and waits for a click here. */
+export type SentClip = { id: number; device: number; name: string; kind: "text" | "link" | "picture"; bytes: number; at: number };
 export type Sync = SyncWishes & {
   on: boolean; listening: boolean; why: string; addresses: string[]; mark: string; code: string; code_seconds: number;
-  devices: Device[]; shares: Share[]; offers: Offer[];
+  devices: Device[]; shares: Share[]; offers: Offer[]; parcels: Parcel[]; clips: SentClip[]; clipboard: boolean; hears_copies: boolean; inbox_now: string;
 };
 /** What a phone or a folder may do on the page for phones. */
 export type May = "look" | "add" | "change";

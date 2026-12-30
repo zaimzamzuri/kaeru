@@ -22,7 +22,7 @@ mod watch;
 
 pub use bin::{HAS_BIN, to_bin};
 pub use clipboard::clipboard_files;
-pub use clips::{Clip, Heard, Picture, Watch};
+pub use clips::{Clip, Heard, Picture, Watch, copied_now};
 pub use clock::{computer, local};
 pub use drives::{Device, Drive, Kept, drives, let_go};
 pub use file::*;

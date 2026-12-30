@@ -156,6 +156,10 @@ fn told(before: Option<Known>, backup: &Value) -> (Known, Option<(&'static str, 
 #[derive(Debug, Default)]
 struct Others {
     offers: BTreeSet<String>,
+    /// What was sent once: whatever waits here for an answer, and what has arrived.
+    parcels: BTreeSet<String>,
+    /// The computers with something for the clipboard here. One that sends all it copies is only told once.
+    clips: BTreeSet<i64>,
     /// Those that were the same everywhere at least once.
     done: BTreeSet<i64>,
     /// Since when something is not in step, and whether that was said.
@@ -181,6 +185,32 @@ impl Others {
                 ));
             }
             out.offers.insert(id);
+        }
+        for parcel in sync["parcels"].as_array().into_iter().flatten() {
+            let (name, label, stage) = (text(&parcel["name"]), text(&parcel["label"]), text(&parcel["stage"]));
+            let about = match (parcel["out"] == true, stage.as_str()) {
+                (false, "asked") => {
+                    ("Something was sent to you", format!("{name} sends {label}. Open Kaeru to take it."))
+                }
+                (false, "done") => ("It is here", format!("{label} came from {name}.")),
+                (true, "done") => ("It is there", format!("{name} has {label} now.")),
+                (true, "refused") => ("It was not taken", format!("{name} said no to {label}.")),
+                _ => continue,
+            };
+            let id = format!("{} {stage}", parcel["id"]);
+            if !before.parcels.contains(&id) {
+                news.push(about);
+            }
+            out.parcels.insert(id);
+        }
+        for clip in sync["clips"].as_array().into_iter().flatten() {
+            let from = clip["device"].as_i64().unwrap_or(0);
+            if !before.clips.contains(&from) && !out.clips.contains(&from) {
+                let what =
+                    format!("{} copied a {} for you. Open Kaeru to take it.", text(&clip["name"]), text(&clip["kind"]));
+                news.push(("For your clipboard", what));
+            }
+            out.clips.insert(from);
         }
         for share in sync["shares"].as_array().into_iter().flatten() {
             let (id, label) = (share["id"].as_i64().unwrap_or(0), text(&share["label"]));
@@ -589,6 +619,14 @@ mod tests {
         assert_eq!(hear(view(offer(), "trouble", json!(7)), 20), none);
         assert_eq!(hear(view(offer(), "trouble", json!(7)), 31), ["A folder is not in step"]);
         assert_eq!(hear(view(offer(), "trouble", json!(7)), 60), none, "once is enough");
+        let sent = |out: bool, stage: &str, clips: Value| json!({ "clips": clips, "parcels": [{ "id": 3, "out": out, "name": "Laptop", "label": "Trip", "stage": stage }] });
+        let copied = |id: i64| json!([{ "id": id, "device": 2, "name": "Laptop", "kind": "text" }]);
+        assert_eq!(hear(sent(false, "asked", json!([])), 61), ["Something was sent to you"]);
+        assert_eq!(hear(sent(false, "going", json!([])), 62), none);
+        assert_eq!(hear(sent(false, "done", copied(1)), 63), ["It is here", "For your clipboard"]);
+        assert_eq!(hear(sent(false, "done", copied(2)), 64), none, "something is waiting already");
+        assert_eq!(hear(sent(true, "asked", json!([])), 65), none);
+        assert_eq!(hear(sent(true, "refused", copied(3)), 66), ["It was not taken", "For your clipboard"]);
         // What was there already when Kaeru began is no news.
         assert!(Others::hear(None, &view(offer(), "same", json!(7)), begin).1.is_empty());
     }

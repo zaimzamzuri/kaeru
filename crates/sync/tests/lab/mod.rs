@@ -4,7 +4,9 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use sync::clipboard::{About, Clipboard, Given, pack_text, text_of};
 use sync::{Hub, Setup};
 
 pub struct Pc {
@@ -13,13 +15,62 @@ pub struct Pc {
     hub: Option<Hub>,
     /// It comes back at the same door.
     port: u16,
+    pub board: Arc<Board>,
+}
+
+/// A clipboard of its own, which only knows texts.
+#[derive(Default)]
+pub struct Board {
+    pub text: Mutex<String>,
+    pub files: Mutex<Vec<PathBuf>>,
+    /// How often something was put into it from outside.
+    pub took: Mutex<Vec<String>>,
+    tell: Mutex<Option<sync::clipboard::Tell>>,
+}
+
+impl Board {
+    /// Somebody copies something here.
+    pub fn copy(&self, text: &str) {
+        *self.text.lock().unwrap() = text.into();
+        if let Some(tell) = &*self.tell.lock().unwrap() {
+            tell(pack_text(text));
+        }
+    }
+    pub fn listens(&self) -> bool {
+        self.tell.lock().unwrap().is_some()
+    }
+    pub fn text(&self) -> String {
+        self.text.lock().unwrap().clone()
+    }
+}
+
+impl Clipboard for Board {
+    fn give(&self, _: Option<i64>) -> Result<Given, String> {
+        let files = self.files.lock().unwrap().clone();
+        Ok(if files.is_empty() { Given::Clip(pack_text(&self.text())) } else { Given::Files(files) })
+    }
+    fn take(&self, data: &[u8], from: &str) -> Result<(), String> {
+        *self.text.lock().unwrap() = text_of(data).ok_or("no text")?;
+        self.took.lock().unwrap().push(from.into());
+        Ok(())
+    }
+    fn about(&self, data: &[u8]) -> Result<About, String> {
+        Ok(About { kind: "text".into(), text: text_of(data).ok_or("no text")?, secret: false })
+    }
+    fn can_listen(&self) -> bool {
+        true
+    }
+    fn listen(&self, tell: Option<sync::clipboard::Tell>) -> Result<(), String> {
+        *self.tell.lock().unwrap() = tell;
+        Ok(())
+    }
 }
 
 impl Pc {
     pub fn new(at: &Path, name: &str) -> Pc {
         let dir = at.join(name);
         std::fs::create_dir_all(dir.join("files")).unwrap();
-        let mut pc = Pc { name: name.into(), dir, hub: None, port: 0 };
+        let mut pc = Pc { name: name.into(), dir, hub: None, port: 0, board: Arc::default() };
         pc.begin();
         pc.call("sync_set", json!({ "on": true, "quiet": 1 }));
         pc
@@ -27,7 +78,12 @@ impl Pc {
 
     pub fn begin(&mut self) {
         let listen = Some(([127, 0, 0, 1], self.port).into());
-        let setup = Setup { data: self.dir.join("notes"), listen, computer: self.name.clone() };
+        let setup = Setup {
+            data: self.dir.join("notes"),
+            listen,
+            computer: self.name.clone(),
+            clipboard: Some(self.board.clone()),
+        };
         self.hub = Some(Hub::open(setup).unwrap());
     }
     pub fn end(&mut self) {

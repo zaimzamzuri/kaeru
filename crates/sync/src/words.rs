@@ -198,6 +198,10 @@ pub enum Word {
         id: String,
         say: Say,
     },
+    /// Something that was copied, with its data. `auto`: nobody has clicked for this one.
+    Clip {
+        auto: bool,
+    },
     Ask {
         id: u64,
         want: Want,

@@ -317,6 +317,31 @@ fn two_computers_by_command() {
         kaeru(&a, &["sync", "share", "from", "laptop", "--name", "Work", "--keep", "7", "--leave-out", "x*"]);
     assert_eq!((said.contains("Offered"), how), (true, 0), "{said}");
     until(&b, "an offer", &|v| v["offers"][0]["label"] == "Work");
+    // Sent once, beside all of that. First where it goes: never into the real folder for downloads.
+    for place in [&a, &b] {
+        assert_eq!(kaeru(place, &["send", "set", "--inbox", "in"]).1, 1, "it is not there");
+        std::fs::create_dir(place.at("in")).unwrap();
+        assert_eq!(kaeru(place, &["send", "set", "--inbox", "in"]).1, 0);
+        assert_eq!(view(place)["inbox_now"], place.at("in").to_string_lossy().as_ref());
+    }
+    let (said, how) = kaeru(&a, &["send", "from/one.txt", "--to", "laptop", "--no-wait"]);
+    assert_eq!(how, 0, "{said}");
+    until(&b, "something is sent", &|v| v["parcels"][0]["stage"] == "asked");
+    let said = kaeru(&b, &["send"]).0;
+    assert!(said.contains("one.txt from Desk, 1 file, 3 B: waits for your answer"), "{said}");
+    let id = view(&b)["parcels"][0]["id"].to_string();
+    let (said, how) = kaeru(&b, &["send", "take", &id]);
+    assert_eq!((said.contains("there"), how), (true, 0), "{said}");
+    assert_eq!(std::fs::read_to_string(b.at("in/one.txt")).unwrap(), "one");
+    assert_eq!(kaeru(&a, &["send", "allow", "Laptop", "--files", "perhaps"]).1, 2);
+    assert_eq!(kaeru(&a, &["send", "allow", "Laptop", "--files", "on"]).1, 0);
+    let (said, how) = kaeru(&b, &["send", "to", "--to", "Desk"]);
+    assert_eq!((said.contains("there"), how), (true, 0), "{said}");
+    assert_eq!(std::fs::read_to_string(a.at("in/to/two.txt")).unwrap(), "two");
+    assert_eq!(kaeru(&b, &["send", "nothing.txt", "--to", "Desk"]).1, 1);
+    assert_eq!(kaeru(&b, &["send", "to"]).1, 2, "to whom?");
+    assert_eq!(kaeru(&b, &["send", "clear"]).1, 0);
+    assert!(kaeru(&b, &["send"]).0.contains("Nothing is on its way"));
     assert!(kaeru(&b, &["sync", "take", "2", "to"]).0.contains("no offer"));
     let (said, how) = kaeru(&b, &["sync", "take", "1", "to"]);
     assert_eq!((said.contains("Taken"), how), (true, 0), "{said}");

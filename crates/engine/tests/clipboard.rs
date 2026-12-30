@@ -53,6 +53,13 @@ impl Drop for Other {
     }
 }
 
+/// Copies something as a password manager does.
+fn other_mark(other: &mut Other, text: &str) {
+    other.says(&format!(
+        "$d = New-Object Windows.Forms.DataObject; $d.SetText('{text}'); $d.SetData('Clipboard Viewer Ignore', (New-Object IO.MemoryStream(,[byte[]](0,0,0,0)))); $c::SetDataObject($d, $true)"
+    ));
+}
+
 fn list(engine: &Arc<Engine>, args: Value) -> Value {
     engine.call("clips", &args).unwrap()
 }
@@ -158,6 +165,49 @@ fn inside() {
     assert_eq!(list(&engine, json!({}))["all"], 5);
     assert_eq!(list(&engine, json!({ "search": "kuala GRÜSSE" }))["found"], 0);
     assert_eq!(list(&engine, json!({ "search": "kuala GRÜßE" }))["found"], 1);
+
+    // What goes to other computers by itself: no password, no names of files, and never what came from there.
+    let (tell, told) = std::sync::mpsc::channel();
+    engine.clips().relay(Some(Box::new(move |data| tell.send(data).unwrap()))).unwrap();
+    let mut heard = |line: &str| {
+        other.says(line);
+        other.done(&place);
+        std::thread::sleep(Duration::from_millis(500));
+        told.try_iter().map(|d| engine::clips::Clips::about(&d).unwrap().1).collect::<Vec<_>>()
+    };
+    assert_eq!(heard("$c::SetText('for the laptop')"), ["for the laptop"]);
+    assert_eq!(heard("$c::SetText('Tr0ub4dor&3xyz')"), [""; 0]);
+    assert_eq!(
+        heard(&format!(
+            "$l = New-Object Collections.Specialized.StringCollection; [void]$l.Add('{}'); $c::SetFileDropList($l)",
+            file.display()
+        )),
+        [""; 0]
+    );
+    let packed = |text: &str| [&[1u8][..], &(text.len() as u64).to_le_bytes(), text.as_bytes()].concat();
+    engine.clips().arrive(&packed("from the laptop"), "Laptop").unwrap();
+    assert_eq!(heard("[void]$c::GetText()"), [""; 0]);
+    assert_eq!(heard("$c::SetText('from the laptop')"), [""; 0], "it goes in circles");
+    let all = list(&engine, json!({ "search": "laptop" }));
+    assert_eq!((&all["clips"][0]["text"], &all["found"]), (&json!("from the laptop"), &json!(2)));
+    match engine.clips().going(None).unwrap() {
+        engine::clips::Going::Clip(data) => {
+            assert_eq!(engine::clips::Clips::about(&data).unwrap().1, "from the laptop")
+        }
+        engine::clips::Going::Files(_) => panic!("these are no files"),
+    }
+    other_mark(&mut other, "hunter2");
+    other.done(&place);
+    assert!(engine.clips().going(None).is_err(), "a password manager has said no");
+    for bad in [&b"nonsense"[..], &[], &packed("x")[..5], &[4, 3, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3]] {
+        assert!(engine.clips().arrive(bad, "Laptop").is_err());
+    }
+    engine.clips().relay(None).unwrap();
+    // Everything as it was before, for what comes next.
+    for word in ["for the laptop", "from the laptop"] {
+        let id = list(&engine, json!({ "search": word }))["clips"][0]["id"].clone();
+        engine.call("clip_delete", &json!({ "id": id })).unwrap();
+    }
 
     // Paused, and a program of which nothing is wanted.
     turn(json!({ "paused": true }));

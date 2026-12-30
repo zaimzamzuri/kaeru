@@ -1,4 +1,4 @@
-import type { Backup, Check, Device, Drive, Ejected, HiddenFolder, Holder, Job, Share, State, Who } from "./types";
+import type { Backup, Check, Device, Drive, Ejected, HiddenFolder, Holder, Job, Parcel, Share, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -219,3 +219,17 @@ export const deviceSays = (d: Device) =>
 
 /** A code as it is written: capital letters in groups of four. */
 export const asCode = (typed: string) => (typed.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12).match(/.{1,4}/g) ?? []).join("-");
+
+/** How it is with something that is sent once. */
+export function parcelSays(p: Parcel): string {
+  const all = `${files(p.files)}, ${size(p.bytes)}`;
+  const long = p.ended ? `, ${day(p.ended).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(p.ended)}` : "";
+  switch (p.stage) {
+    case "counting": return `Looks at the files, ${all} so far`;
+    case "asked": return p.out ? `Waits for ${p.name}. ${all}` : all;
+    case "going": return p.why || (p.out ? "On its way" : p.now ? `Fetches ${leaf(p.now)}` : "Fetches the files");
+    case "done": return `${p.out ? "It is there" : "It is here"}. ${all}${long}`;
+    case "refused": return p.out ? `${p.name} said no${long}` : `You said no${long}`;
+    case "stopped": return `Stopped. ${p.why}`.trim();
+  }
+}

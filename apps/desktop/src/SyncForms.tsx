@@ -197,17 +197,21 @@ export function ShareBox({ share, sync, attempt, close }: Asked & { share: Share
 }
 
 export function DeviceBox({ device, sync, attempt, close }: Asked & { device: Device; sync: Sync }) {
-  const [name, setName] = useState(device.name);
-  const [at, setAt] = useState(device.fixed);
+  const { name, fixed: at, paused, takes, clips_in, clips_out } = device;
+  const [w, setW] = useState({ name, at, paused, takes, clips_in, clips_out });
   const [sure, setSure] = useState(false);
-  const save = async () => { if (await attempt(() => ask("device_set", { id: device.id, name: name.trim() || device.name, at: at.trim() }))) close(); };
+  const save = async () => { if (await attempt(() => ask("device_set", { ...w, id: device.id, name: w.name.trim() || device.name, at: w.at.trim() }))) close(); };
+  const on = (key: "paused" | "takes" | "clips_in" | "clips_out") => <input type="checkbox" role="switch" checked={w[key]} onChange={(e) => setW({ ...w, [key]: e.target.checked })} />;
   return (
-    <Box title={device.name} close={close}>
+    <Box title={device.name} close={close} roomy>
       <p className="plan">{device.connected || !device.seen ? deviceSays(device) : `Away since ${long(device.seen)}`}{device.at && `, ${device.at}`}{device.speed > 0 && `. The line was tried: ${size(device.speed)}/s`}</p>
       <div className="choices">
-        <label><span>Name</span><input type="text" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>
-        <label><span>Address<small>Only if it is not found by itself.</small></span><input type="text" spellCheck={false} value={at} placeholder={device.at || "192.168.1.20"} onChange={(e) => setAt(e.target.value)} /></label>
-        <label><span>Pause<small>No connection to it until you switch this off.</small></span><input type="checkbox" role="switch" checked={device.paused} onChange={(e) => attempt(() => ask("device_set", { id: device.id, paused: e.target.checked }))} /></label>
+        <label><span>Name</span><input type="text" value={w.name} maxLength={60} onChange={(e) => setW({ ...w, name: e.target.value })} /></label>
+        <label><span>Address<small>Only if it is not found by itself.</small></span><input type="text" spellCheck={false} value={w.at} placeholder={device.at || "192.168.1.20"} onChange={(e) => setW({ ...w, at: e.target.value })} /></label>
+        <label><span>Pause<small>No connection to it as long as this is on.</small></span>{on("paused")}</label>
+        <label><span>Its files come without a question<small>They go to {sync.inbox_now || "the usual folder"}. Nothing there is replaced.</small></span>{on("takes")}</label>
+        {sync.clipboard && <label><span>What it sends of its clipboard goes into the one here<small>Without a click. What was in it before is replaced.</small></span>{on("clips_in")}</label>}
+        {sync.hears_copies && <label><span>Send there what I copy here, by itself<small>Texts, links and pictures. Never what password managers copy or what looks like a password.</small></span>{on("clips_out")}</label>}
         <div className="field column"><span>Marks<small>The same on both computers: then nobody is in between.</small></span><Marks device={device} sync={sync} /></div>
       </div>
       <footer>
@@ -219,14 +223,15 @@ export function DeviceBox({ device, sync, attempt, close }: Asked & { device: De
 }
 
 export function SyncBox({ sync, attempt, close }: Asked & { sync: Sync }) {
-  const { name, port, find, up, down, minutes, quiet } = sync;
-  const [w, setW] = useState<SyncWishes>({ name, port, find, up, down, minutes, quiet });
+  const { name, port, find, up, down, minutes, quiet, inbox } = sync;
+  const [w, setW] = useState<SyncWishes>({ name, port, find, up, down, minutes, quiet, inbox });
   const number = (key: "port" | "up" | "down" | "minutes" | "quiet", least: number, most: number) => <input type="number" min={least} max={most} value={w[key]} onChange={(e) => setW({ ...w, [key]: Math.min(most, Math.max(0, Math.floor(e.target.valueAsNumber || 0))) })} />;
   const save = async () => { if (await attempt(() => ask("sync_set", w))) close(); };
   return (
     <Box title="Settings of sync" close={close} roomy>
       <div className="choices">
         <label><span>Name of this computer<small>So the others call it.</small></span><input type="text" value={w.name} maxLength={60} onChange={(e) => setW({ ...w, name: e.target.value })} /></label>
+        <div className="field"><span>Where files go that others send<small>{w.inbox || sync.inbox_now}</small></span><div className="actions">{w.inbox && <button type="button" className="quiet" onClick={() => setW({ ...w, inbox: "" })}>The usual one</button>}<button type="button" onClick={() => attempt(async () => { const [folder] = await choose("folder"); if (folder) setW({ ...w, inbox: folder }); })}><FolderOpen size={16} />Choose</button></div></div>
         <label><span>Send at most, in MB a second<small>0 is as fast as it goes.</small></span>{number("up", 0, 100000)}</label>
         <label><span>Fetch at most, in MB a second</span>{number("down", 0, 100000)}</label>
         <label><span>Found by itself<small>Answers when a Kaeru in your network asks who is there. It says only its mark and its port. Switched off, the others need the address.</small></span><input type="checkbox" role="switch" checked={w.find} onChange={(e) => setW({ ...w, find: e.target.checked })} /></label>

@@ -12,6 +12,7 @@ fn nothing_without_the_user() {
         data: dir.path().join("notes"),
         listen: Some("127.0.0.1:0".parse().unwrap()),
         computer: "A".into(),
+        clipboard: None,
     };
     let hub = sync::Hub::open(setup).unwrap();
     std::thread::sleep(Duration::from_millis(700));

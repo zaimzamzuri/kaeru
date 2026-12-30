@@ -128,8 +128,8 @@ export function App() {
   const jobOf = (b: Backup) => (b.job && jobs?.get(b.job.id)) ?? b.job;
   const waits = copies.filter((j) => j.state === "waiting_answer").length;
   const troubles = shelf.filter((b) => backupSays(b, jobOf(b)).mood === "asks").length;
-  const others = sync?.on ? sync.offers.length + sync.shares.filter((s) => s.state === "ready" || shareSays(s).mood === "asks").length : 0;
-  const travels = sync?.shares.some((s) => s.down + s.up > 0) ?? false;
+  const others = sync?.on ? sync.offers.length + sync.clips.length + sync.parcels.filter((p) => p.stage === "asked" && !p.out).length + sync.shares.filter((s) => s.state === "ready" || shareSays(s).mood === "asks").length : 0;
+  const travels = (sync?.shares.some((s) => s.down + s.up > 0) || sync?.parcels.some((p) => p.stage === "going" && p.speed > 0)) ?? false;
   const mood = all.some(needsYou) ? "asks" : travels || all.some((j) => isAtWork(j.state)) ? "awake" : "asleep";
   const go = (name: Name) => () => setPage({ name });
   const here = page.name === "backup" ? "backups" : page.name === "job" ? (job?.work === "backup" ? "backups" : "transfers") : page.name;
@@ -172,7 +172,7 @@ export function App() {
         ) : page.name === "check" ? (
           <Checks checks={[...checks.values()]} attempt={attempt} drop={drop} />
         ) : page.name === "clipboard" ? (
-          <Clipboard wishes={settings.clipboard} keysWrong={keysWrong} attempt={attempt} />
+          <Clipboard wishes={settings.clipboard} sync={sync?.on && sync.devices.length > 0 ? sync : null} keysWrong={keysWrong} attempt={attempt} />
         ) : page.name === "tools" ? (
           <Tools tool={tool} pick={setTool} who={who} checks={[...checks.values()]} hide={settings.hide} attempt={attempt} drop={drop} />
         ) : page.name === "job" && job ? (
@@ -188,7 +188,7 @@ export function App() {
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />
-          <b>{shelves.current ? "Let go to back up" : page.name === "sync" || page.name === "phone" ? "Let go to share" : page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : page.name === "tools" && tool === "duplicates" ? "Let go to look for duplicates" : page.name === "tools" && tool === "hidden" ? "Let go to hide" : "Let go to copy"}</b>
+          <b>{shelves.current ? "Let go to back up" : page.name === "sync" ? "Let go to send or share" : page.name === "phone" ? "Let go to share" : page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : page.name === "tools" && tool === "duplicates" ? "Let go to look for duplicates" : page.name === "tools" && tool === "hidden" ? "Let go to hide" : "Let go to copy"}</b>
         </div>
       )}
       <div className="toast" role="alert" hidden={!wrong}>

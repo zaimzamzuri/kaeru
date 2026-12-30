@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FolderOpen, FolderPlus, History, Pause, Play, Plus, RotateCcw, Settings2, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderOpen, FolderPlus, History, Pause, Play, Plus, RotateCcw, Send as Plane, Settings2, SlidersHorizontal } from "lucide-react";
 import { type RefObject, useEffect, useState } from "react";
 import type { Try } from "./App";
 import { Awake } from "./Backups";
@@ -6,6 +6,7 @@ import { ask, openFolder } from "./bridge";
 import { deviceSays, files, lasts, percent, sharePart, shareSays, size, time } from "./format";
 import { Frog } from "./Frog";
 import { Connect, DeviceBox, NewShare, ShareBox, SyncBox, Take } from "./SyncForms";
+import { Dropped, Parcels, SendBox } from "./Send";
 import type { Device, Offer, Share, Sync } from "./types";
 
 /** This computer in the middle of the pond, and the others around it. What travels is seen between them. */
@@ -123,7 +124,7 @@ function One({ share, devices, attempt, change }: { share: Share; devices: Devic
   );
 }
 
-type Asks = { what: "connect" | "sync" } | { what: "new"; path: string | null } | { what: "take"; offer: Offer } | { what: "share" | "device"; id: number };
+type Asks = { what: "connect" | "sync" } | { what: "new"; path: string | null } | { what: "send" | "dropped"; paths: string[] } | { what: "take"; offer: Offer } | { what: "share" | "device"; id: number };
 type Props = { sync: Sync; attempt: Try; drop: RefObject<((paths: string[]) => void) | null> };
 
 export function SyncPage({ sync, attempt, drop }: Props) {
@@ -131,7 +132,7 @@ export function SyncPage({ sync, attempt, drop }: Props) {
   const close = () => setAsks(null);
   const can = sync.on && sync.devices.length > 0;
   useEffect(() => {
-    drop.current = ([path]) => void (can && path && setAsks({ what: "new", path }));
+    drop.current = (paths) => void (can && paths.length > 0 && setAsks({ what: paths.length > 1 ? "send" : "dropped", paths }));
     return () => void (drop.current = null);
   }, [drop, can]);
   const share = asks?.what === "share" ? sync.shares.find((s) => s.id === asks.id) : undefined;
@@ -143,6 +144,7 @@ export function SyncPage({ sync, attempt, drop }: Props) {
         <h1>Sync</h1>
         {sync.on && <button className="icon" title="Settings of sync" aria-label="Settings of sync" onClick={() => setAsks({ what: "sync" })}><SlidersHorizontal size={17} /></button>}
         {sync.on && <button onClick={() => setAsks({ what: "connect" })}><Plus size={17} />Connect a computer</button>}
+        {can && <button onClick={() => setAsks({ what: "send", paths: [] })}><Plane size={17} />Send</button>}
         {can && <button className="main" onClick={() => setAsks({ what: "new", path: null })}><FolderPlus size={17} />Share a folder</button>}
       </header>
       {!sync.on ? (
@@ -157,6 +159,7 @@ export function SyncPage({ sync, attempt, drop }: Props) {
           {sync.why && <p className="notice bad" role="alert">{sync.why}</p>}
           <Pads sync={sync} open={(d) => setAsks({ what: "device", id: d.id })} connect={() => setAsks({ what: "connect" })} />
           {sync.shares.length > 0 && <Awake attempt={attempt} what="Folders are kept the same" />}
+          <Parcels sync={sync} attempt={attempt} />
           {sync.offers.map((o) => (
             <section key={`${o.device} ${o.folder}`} className="card backup offer" data-mood="awake">
               <header>
@@ -171,8 +174,8 @@ export function SyncPage({ sync, attempt, drop }: Props) {
           ))}
           {can && sync.shares.length === 0 && sync.offers.length === 0 && (
             <button className="empty drop" onClick={() => setAsks({ what: "new", path: null })}>
-              <h2>Drop a folder here to share it</h2>
-              <p>You see how much it is and how long it takes before anything is copied.</p>
+              <h2>Drop something here to send or share it</h2>
+              <p>Send it once, or keep a folder the same on all of them.</p>
             </button>
           )}
           {sync.shares.map((s) => <One key={s.id} share={s} devices={sync.devices} attempt={attempt} change={() => setAsks({ what: "share", id: s.id })} />)}
@@ -181,6 +184,8 @@ export function SyncPage({ sync, attempt, drop }: Props) {
       {asks?.what === "connect" && <Connect sync={sync} attempt={attempt} close={close} />}
       {asks?.what === "sync" && <SyncBox sync={sync} attempt={attempt} close={close} />}
       {asks?.what === "new" && <NewShare path={asks.path} sync={sync} attempt={attempt} close={close} />}
+      {asks?.what === "send" && <SendBox sources={asks.paths} sync={sync} attempt={attempt} close={close} />}
+      {asks?.what === "dropped" && <Dropped paths={asks.paths} send={() => setAsks({ what: "send", paths: asks.paths })} share={() => setAsks({ what: "new", path: asks.paths[0] })} close={close} />}
       {asks?.what === "take" && <Take offer={asks.offer} attempt={attempt} close={close} />}
       {share && <ShareBox key={share.id} share={share} sync={sync} attempt={attempt} close={close} />}
       {device && <DeviceBox key={device.id} device={device} sync={sync} attempt={attempt} close={close} />}

@@ -33,6 +33,9 @@ impl Jobs {
     pub fn call(&self, what: &str, args: &Value) -> Result<Value, String> {
         self.0.call(what, args)
     }
+    pub fn clips(&self) -> &engine::clips::Clips {
+        self.0.clips()
+    }
     pub fn has_timetable(&self) -> bool {
         self.0.has_timetable()
     }

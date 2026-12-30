@@ -296,6 +296,11 @@ impl Engine {
         Ok(engine)
     }
 
+    /// What was copied, for whoever takes it to other computers.
+    pub fn clips(&self) -> &Arc<Clips> {
+        &self.clips
+    }
+
     pub fn listen(&self) -> Receiver<Happened> {
         let (tell, hear) = channel();
         self.listeners.lock().unwrap().push(tell);

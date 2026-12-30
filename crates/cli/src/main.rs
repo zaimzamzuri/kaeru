@@ -9,6 +9,7 @@ mod check;
 #[cfg(windows)]
 mod jobs;
 mod phone;
+mod send;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod show;
 mod sync;
@@ -49,7 +50,7 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 17] = [
+const WITH_VALUE: [&str; 21] = [
     "--backup",
     "--every",
     "--from",
@@ -67,8 +68,12 @@ const WITH_VALUE: [&str; 17] = [
     "--port",
     "--up",
     "--down",
+    "--files",
+    "--clipboard-in",
+    "--clipboard-out",
+    "--inbox",
 ];
-const ALONE: [&str; 11] = [
+const ALONE: [&str; 13] = [
     "--verify",
     "--online",
     "--detach",
@@ -80,6 +85,8 @@ const ALONE: [&str; 11] = [
     "--anyway",
     "--hidden",
     "--found",
+    "--clipboard",
+    "--no-wait",
 ];
 
 impl Words {
@@ -139,8 +146,14 @@ fn main() -> ExitCode {
         }
         _ => Words::read(args).map_err(Trouble::Usage).and_then(|words| {
             let help = words.plain.first().is_some_and(|w| w == "help");
-            if help && (command == "sync" || command == "phone") {
-                print!("{}", if command == "sync" { sync::HELP } else { phone::HELP });
+            let about = match command.as_str() {
+                "sync" => sync::HELP,
+                "phone" => phone::HELP,
+                "send" => send::HELP,
+                _ => "",
+            };
+            if help && !about.is_empty() {
+                print!("{about}");
                 return Ok(0);
             }
             #[cfg(windows)]
@@ -167,9 +180,9 @@ fn main() -> ExitCode {
 
 async fn run(command: &str, words: &Words) -> Result<u8> {
     #[cfg(windows)]
-    let known = ["quit", "sync", "phone"].contains(&command) || jobs::KNOWN.contains(&command);
+    let known = ["quit", "sync", "phone", "send"].contains(&command) || jobs::KNOWN.contains(&command);
     #[cfg(not(windows))]
-    let known = ["quit", "sync", "phone"].contains(&command);
+    let known = ["quit", "sync", "phone", "send"].contains(&command);
     if !known {
         return usage(format!("Kaeru does not know \"{command}\"."));
     }
@@ -186,6 +199,9 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
     let (client, mut events) = Client::connect_or_start(&home, engine::VERSION).await?;
     if command == "phone" {
         return phone::run(&client, &mut events, words).await;
+    }
+    if command == "send" {
+        return send::run(&client, &mut events, words).await;
     }
     #[cfg(windows)]
     if command != "sync" {

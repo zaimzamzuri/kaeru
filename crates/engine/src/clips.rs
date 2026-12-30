@@ -2,9 +2,10 @@
 //! it. Nothing of it ever goes into a log or an event: those only say that something has changed.
 
 use crate::store::now;
-use platform::{Clip, Heard, Picture, Watch, seal, unseal};
+use platform::{Clip, Heard, Picture, Watch, copied_now, seal, unseal};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -144,9 +145,25 @@ pub struct Clips {
     book: Mutex<Option<Book>>,
     watch: Mutex<Option<Watch>>,
     wishes: Mutex<Wishes>,
+    /// Whoever wants to hear of everything that is copied, to take it to another computer.
+    relay: Mutex<Option<Relay>>,
+    /// What came from other computers lately. It never goes back by itself, also if another program copies it once more.
+    came: Mutex<VecDeque<blake3::Hash>>,
     changed: Box<dyn Fn() + Send + Sync>,
     me: Weak<Clips>,
 }
+
+pub type Relay = Box<dyn Fn(Vec<u8>) + Send + Sync>;
+
+/// Something for another computer.
+pub enum Going {
+    /// All its forms, packed.
+    Clip(Vec<u8>),
+    Files(Vec<PathBuf>),
+}
+
+/// So much of what came from other computers is known again.
+const KNOWN: usize = 50;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -278,6 +295,15 @@ fn pack(clip: &Clip) -> Vec<u8> {
     out
 }
 
+/// By this it is known again. The looks do not count: other programs like to leave them out.
+fn sum_of(clip: &Clip) -> blake3::Hash {
+    match (&clip.text, &clip.png) {
+        (Some(text), _) => blake3::hash(text.replace("\r\n", "\n").as_bytes()),
+        (None, Some(png)) => blake3::hash(png),
+        (None, None) => blake3::hash(b""),
+    }
+}
+
 fn unpack(mut data: &[u8]) -> Option<Clip> {
     let mut clip = Clip::default();
     while let Some((kind, rest)) = data.split_first() {
@@ -358,6 +384,8 @@ impl Clips {
             book: Mutex::default(),
             watch: Mutex::default(),
             wishes: Mutex::default(),
+            relay: Mutex::default(),
+            came: Mutex::default(),
             changed: Box::new(changed),
             me: me.clone(),
         })
@@ -367,7 +395,7 @@ impl Clips {
     pub fn follow(&self, wishes: &Wishes) -> Result<()> {
         *self.wishes.lock().unwrap() = wishes.clone();
         let mut watch = self.watch.lock().unwrap();
-        if !wishes.on {
+        if !wishes.on && self.relay.lock().unwrap().is_none() {
             *watch = None;
         } else if watch.is_none() {
             // Sealing a large picture takes a moment. Meanwhile the next thing can be copied already.
@@ -411,14 +439,97 @@ impl Clips {
         Ok(book)
     }
 
-    /// Keeps something that was copied, if it is wanted.
-    fn add(&self, mut clip: Clip, from: Option<(String, String)>) -> Result<()> {
+    /// Tells somebody everything that is copied from now on, except what looks like a password and what is never kept. None:
+    /// no more. The history is a wish of its own.
+    pub fn relay(&self, to: Option<Relay>) -> Result<()> {
+        *self.relay.lock().unwrap() = to;
+        let wishes = self.wishes.lock().unwrap().clone();
+        self.follow(&wishes)
+    }
+
+    /// Something for another computer: an entry, or what is in the clipboard right now.
+    pub fn going(&self, entry: Option<i64>) -> Result<Going> {
+        let mut clip = match entry {
+            Some(id) => self.body(id)?,
+            None => {
+                let busy = |e| format!("The clipboard is in use by another program: {e}");
+                match copied_now(MOST).map_err(busy)? {
+                    Some(Heard::Copied(clip, _)) => *clip,
+                    Some(Heard::KeepOut) => {
+                        return Err("The program that this comes from does not want it to go anywhere.".into());
+                    }
+                    Some(Heard::TooLarge) => return Err("This is too large for that. Send it as a file.".into()),
+                    None => return Err("There is nothing in the clipboard that can be sent.".into()),
+                }
+            }
+        };
+        if !clip.files.is_empty() {
+            return Ok(Going::Files(clip.files));
+        }
+        if let (None, Some(p)) = (&clip.png, clip.picture.take()) {
+            clip.png = Some(to_png(&p, p.dots.len() > 8 << 20)?);
+        }
+        Ok(Going::Clip(pack(&clip)))
+    }
+
+    /// What came from another computer. Names of files are left out: there they lead to nothing.
+    fn arrived(data: &[u8]) -> Result<Clip> {
+        let mut clip = unpack(data).ok_or("This cannot be read.")?;
+        clip.files.clear();
+        if let Some(png) = clip.png.as_deref().filter(|_| clip.text.is_none()) {
+            clip.picture = Some(from_png(png)?);
+        }
+        if clip.text.is_none() && clip.picture.is_none() {
+            return Err("There is nothing in it.".into());
+        }
+        Ok(clip)
+    }
+
+    /// Its kind, its text, and whether that looks like a password.
+    pub fn about(data: &[u8]) -> Result<(Kind, String, bool)> {
+        let clip = Self::arrived(data)?;
+        let Some(text) = clip.text else { return Ok((Kind::Picture, String::new(), false)) };
+        let kind = if is_link(&text) { Kind::Link } else { Kind::Text };
+        Ok((kind, first(&text, AT_HAND), looks_secret(&text)))
+    }
+
+    /// Puts something from another computer into the clipboard, and into the history if there is one.
+    pub fn arrive(&self, data: &[u8], from: &str) -> Result<()> {
+        let clip = Self::arrived(data)?;
+        {
+            let mut came = self.came.lock().unwrap();
+            came.push_front(sum_of(&clip));
+            came.truncate(KNOWN);
+        }
+        self.put(clip.clone())?;
+        let wishes = self.wishes.lock().unwrap().clone();
+        if wishes.on && !wishes.paused && (clip.text.is_some() || wishes.pictures) {
+            self.keep_clip(clip, Some((String::new(), from.into())), &wishes)?;
+        }
+        Ok(())
+    }
+
+    fn put(&self, clip: Clip) -> Result<()> {
+        let watch = self.watch.lock().unwrap();
+        match &*watch {
+            Some(watch) => watch.put(clip),
+            None => Watch::start(0, |_| {}).and_then(|w| w.put(clip)),
+        }
+        .map_err(|e| format!("The clipboard is in use by another program: {e}"))
+    }
+
+    /// Keeps something that was copied, if it is wanted, and tells whoever takes it to another computer.
+    fn add(&self, clip: Clip, from: Option<(String, String)>) -> Result<()> {
         let wishes = self.wishes.lock().unwrap().clone();
         let left_out = from.as_ref().is_some_and(|f| wishes.skip.iter().any(|s| s.eq_ignore_ascii_case(&f.0)));
         let picture = clip.png.is_some() || clip.picture.is_some();
-        if !wishes.on || wishes.paused || left_out || picture && !wishes.pictures {
+        if wishes.paused || left_out || picture && !wishes.pictures {
             return Ok(());
         }
+        self.keep_clip(clip, from, &wishes)
+    }
+
+    fn keep_clip(&self, mut clip: Clip, from: Option<(String, String)>, wishes: &Wishes) -> Result<()> {
         let mut seen = clip.picture.take();
         if let (None, Some(p)) = (&clip.png, &seen) {
             clip.png = Some(to_png(p, p.dots.len() > 8 << 20)?);
@@ -428,6 +539,18 @@ impl Clips {
         }
         let body = pack(&clip);
         if body.len() > MOST {
+            return Ok(());
+        }
+        let secret = clip.text.as_deref().is_some_and(looks_secret);
+        let fresh = || !self.came.lock().unwrap().contains(&sum_of(&clip));
+        if clip.files.is_empty()
+            && !secret
+            && let Some(relay) = &*self.relay.lock().unwrap()
+            && fresh()
+        {
+            relay(body.clone());
+        }
+        if !wishes.on {
             return Ok(());
         }
         let names = || clip.files.iter().map(|f| f.to_string_lossy()).collect::<Vec<_>>().join("\n");
@@ -451,7 +574,7 @@ impl Clips {
             print: blake3::hash(&body).to_hex().to_string(),
         };
         let small = seen.map(|p| to_png(&smaller(&p), false)).transpose()?;
-        self.keep(head, &body, small.as_deref(), &wishes)?;
+        self.keep(head, &body, small.as_deref(), wishes)?;
         (self.changed)();
         Ok(())
     }
@@ -554,14 +677,7 @@ impl Clips {
             }
         }
         clip.picture = clip.png.as_deref().and_then(|p| from_png(p).ok());
-        {
-            let watch = self.watch.lock().unwrap();
-            match &*watch {
-                Some(watch) => watch.put(clip),
-                None => Watch::start(0, |_| {}).and_then(|w| w.put(clip)),
-            }
-            .map_err(|e| format!("The clipboard is in use by another program: {e}"))?;
-        }
+        self.put(clip)?;
         let mut book = self.book()?;
         let book = book.as_mut().ok_or("closed")?;
         let at = now();

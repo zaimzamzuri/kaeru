@@ -26,6 +26,32 @@ pub fn data_folder() -> io::Result<PathBuf> {
     Ok(home.join("Library/Application Support/Kaeru"))
 }
 
+/// Runs one of the two small programs of macOS that know the clipboard. Tests use another clipboard than the user's.
+fn board(program: &str, give: Option<&str>) -> io::Result<Vec<u8>> {
+    use std::io::Write;
+    let mut command = Command::new(program);
+    // Without this they take letters for something else than they are.
+    command.env("LC_CTYPE", "UTF-8").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    if let Ok(name) = std::env::var("KAERU_PASTEBOARD") {
+        command.args(["-pboard", &name]);
+    }
+    let mut child = command.spawn()?;
+    if let (Some(text), Some(mut input)) = (give, child.stdin.take()) {
+        input.write_all(text.as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
+    if out.status.success() { Ok(out.stdout) } else { Err(io::Error::other("macOS did not give the clipboard")) }
+}
+
+/// The text in the clipboard. Empty: there is none.
+pub fn clipboard_text() -> io::Result<String> {
+    Ok(String::from_utf8_lossy(&board("/usr/bin/pbpaste", None)?).into_owned())
+}
+
+pub fn set_clipboard_text(text: &str) -> io::Result<()> {
+    board("/usr/bin/pbcopy", Some(text)).map(drop)
+}
+
 /// The user's folder for downloads.
 pub fn downloads() -> Option<PathBuf> {
     Some(home()?.join("Downloads"))
