@@ -17,6 +17,7 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Drive {
@@ -142,11 +143,24 @@ fn disk(door: &str) -> Option<(u32, Option<Device>)> {
     Some((number, device))
 }
 
+/// The devices that Windows itself runs from. Some computers, most of all virtual ones, say that these can be pulled out too.
+fn of_windows(disks: &[(u32, Option<Device>)]) -> Vec<String> {
+    let mut room = [0u16; 512];
+    // SAFETY: the system is told how much room there is.
+    unsafe { GetSystemWindowsDirectoryW(room.as_mut_ptr(), room.len() as u32) };
+    let below = volume_of(Path::new(&read(&room))).map(|v| v.disks).unwrap_or_default();
+    disks.iter().filter(|d| below.contains(&d.0)).filter_map(|d| Some(d.1.as_ref()?.id.clone())).collect()
+}
+
 /// All drives with a letter, without those in the network and without discs.
 pub fn drives() -> Vec<Drive> {
     // SAFETY: it only says a number.
     let there = unsafe { GetLogicalDrives() };
-    let disks = disks();
+    let mut disks = disks();
+    let stays = of_windows(&disks);
+    for (_, device) in &mut disks {
+        device.take_if(|d| stays.contains(&d.id));
+    }
     let one = |letter: u8| {
         let root = PathBuf::from(format!("{}:\\", char::from(letter)));
         let volume = volume_of(&root).ok().filter(|v| matches!(v.kind, Kind::Fixed | Kind::Removable))?;
@@ -163,6 +177,9 @@ pub fn drives() -> Vec<Drive> {
 /// says no as long as something on it is open. It is never forced.
 pub fn let_go(device: &str) -> Result<(), Kept> {
     let gone = |why: &str| Kept { why: why.into(), by: None };
+    if of_windows(&disks()).iter().any(|id| id.eq_ignore_ascii_case(device)) {
+        return Err(gone("Windows runs from this one."));
+    }
     let mut last = gone("Windows does not say why.");
     // What was closed a moment ago can take a moment longer.
     for wait in [0, 400, 900] {
@@ -235,6 +252,11 @@ mod tests {
         let windows = std::env::var("SystemDrive").unwrap().to_uppercase();
         let own = all.iter().find(|d| d.volume.root.to_string_lossy().to_uppercase().starts_with(&windows)).unwrap();
         assert!(own.size > own.free && own.free > 0, "{own:?}");
+        assert_eq!(own.device, None);
+        // On a computer that would let even this one go, Windows is not asked.
+        for id in of_windows(&disks()) {
+            assert_eq!(let_go(&id).unwrap_err().why, "Windows runs from this one.");
+        }
         assert_eq!(let_go("USB\\KAERU\\NOT_THERE").unwrap_err().why, "This device is not there any more.");
         // Seen with --nocapture: what this computer says about its drives.
         for d in all {

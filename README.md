@@ -26,8 +26,8 @@
 
 | | | |
 |:---|:---|:---|
-| **Windows, portable** | [Kaeru-0.1.0-portable.zip](https://github.com/zaimzamzuri/kaeru/releases/latest/download/Kaeru-0.1.0-portable.zip) | Unpack, start `Kaeru.exe`. Its settings, history and saved copies stay in its folder |
-| **Windows, installer** | [Kaeru-0.1.0-setup.exe](https://github.com/zaimzamzuri/kaeru/releases/latest/download/Kaeru-0.1.0-setup.exe) | In the start menu, only for you. An update may come in the middle of a copy: it goes on afterwards |
+| **Windows, portable** | [Kaeru-portable.zip](https://github.com/zaimzamzuri/kaeru/releases/latest/download/Kaeru-portable.zip) | Unpack, start `Kaeru.exe`. Its settings, history and saved copies stay in its folder |
+| **Windows, installer** | [Kaeru-setup.exe](https://github.com/zaimzamzuri/kaeru/releases/latest/download/Kaeru-setup.exe) | In the start menu, only for you. An update may come in the middle of a copy: it goes on afterwards |
 | **Linux server** | [kaeru-linux.tar.gz](https://github.com/zaimzamzuri/kaeru/releases/latest/download/kaeru-linux.tar.gz) | Sync, phone page, sealed backups and vaults. x86-64 and ARM64, with systemd or as a [container](#on-a-linux-server) |
 | **Mac** | [kaeru-mac.tar.gz](https://github.com/zaimzamzuri/kaeru/releases/latest/download/kaeru-mac.tar.gz) | The same as on Linux, for Apple silicon, on the [command line](#on-a-mac) |
 
