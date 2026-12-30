@@ -39,6 +39,8 @@ const LARGEST: usize = 1 << 20;
 pub struct Ssh {
     start: Box<dyn Fn() -> Command + Send + Sync>,
     host: String,
+    /// What somebody types to get there.
+    by_hand: String,
     folder: String,
     line: Mutex<Option<Line>>,
 }
@@ -57,6 +59,14 @@ impl Ssh {
             return Err("The name of the user is not right.".into());
         }
         let at = host.clone();
+        let mut by_hand = "ssh ".to_string();
+        if port > 0 {
+            by_hand += &format!("-p {port} ");
+        }
+        if !user.is_empty() {
+            by_hand += &format!("{user}@");
+        }
+        by_hand += &host;
         let start = move || {
             let mut ssh = Command::new(program());
             // It never asks anything: nobody would see the question.
@@ -74,7 +84,7 @@ impl Ssh {
             ssh.args(["-s", "--", &host, "sftp"]);
             ssh
         };
-        Ssh::through(start, at, folder)
+        Ok(Ssh { by_hand, ..Ssh::through(start, at, folder)? })
     }
 
     /// `start` begins something that speaks SFTP.
@@ -88,7 +98,13 @@ impl Ssh {
         if folder.is_empty() || folder == "/" || folder.contains('\0') || folder.split('/').any(|p| p == "..") {
             return Err("Give a folder of the server, such as backups/kaeru.".into());
         }
-        Ok(Ssh { start: Box::new(start), host, folder: folder.into(), line: Mutex::new(None) })
+        Ok(Ssh {
+            start: Box::new(start),
+            by_hand: format!("ssh {host}"),
+            host,
+            folder: folder.into(),
+            line: Mutex::new(None),
+        })
     }
 
     fn at(&self, name: &str) -> String {
@@ -117,19 +133,19 @@ impl Ssh {
     }
 
     fn no_line(&self, (e, said): &(io::Error, String)) -> Trouble {
-        let host = &self.host;
+        let (host, by_hand) = (&self.host, &self.by_hand);
         let last = said.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default();
         if e.kind() == io::ErrorKind::NotFound {
             Trouble::Refused("The program ssh was not found on this computer.".into())
         } else if said.contains("HOST IDENTIFICATION HAS CHANGED") {
-            Trouble::Refused(format!("{host} is not the server that it was. ssh {host} in a terminal says more."))
+            Trouble::Refused(format!("{host} is not the server that it was. {by_hand} in a terminal says more."))
         } else if said.contains("Host key verification failed") || said.contains("host key is known") {
             Trouble::Refused(format!(
-                "This computer does not know {host} yet. Connect once with ssh {host} in a terminal."
+                "This computer does not know {host} yet. Connect once with {by_hand} in a terminal."
             ))
         } else if said.contains("Permission denied") || said.contains("Too many authentication failures") {
             Trouble::Refused(format!(
-                "{host} lets nobody in without a password. It needs a key: ssh {host} has to work without a question."
+                "{host} lets nobody in without a password. It needs a key: {by_hand} has to work without a question."
             ))
         } else if said.contains("subsystem request failed") {
             Trouble::Refused(format!("{host} does not offer SFTP."))

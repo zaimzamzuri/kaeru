@@ -24,8 +24,8 @@ Then, in this folder:
   python3 restore.py DATE FOLDER           brings that date back into FOLDER
   python3 restore.py DATE FOLDER PATH      only this file or folder
 
-It asks for the password. If you have the recovery key, write it into a file and add
-"--key THAT-FILE".
+It asks for the password. If you have the file with the recovery key, add
+"--key THAT-FILE". It can also be a file that you write the key into.
 
 
 WHAT IS WHAT

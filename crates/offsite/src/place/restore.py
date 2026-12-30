@@ -8,8 +8,15 @@ import hashlib, hmac, json, os, pathlib, subprocess, sys, tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 
 
+class Damaged(Exception):
+    pass
+
+
 def run(*command, data=None):
-    done = subprocess.run(command, input=data, stdout=subprocess.PIPE)
+    try:
+        done = subprocess.run(command, input=data, stdout=subprocess.PIPE)
+    except FileNotFoundError:
+        sys.exit(f"The program {command[0]} was not found. Read me.txt says where it comes from.")
     if done.returncode != 0:
         sys.exit(f"{command[0]} did not succeed.")
     return done.stdout
@@ -18,7 +25,8 @@ def run(*command, data=None):
 class Backup:
     def __init__(self, key):
         self.key, self.held = key, (None, b"")
-        secret = next(l.strip() for l in open(key) if l.startswith("AGE-SECRET-KEY-"))
+        with open(key) as file:
+            secret = file.read().strip()
         self.marker = hmac.digest(secret.encode(), b"Kaeru dates", "sha256")
 
     def open(self, sealed):
@@ -32,19 +40,22 @@ class Backup:
 
     def part(self, pack, at, size, raw, _):
         if self.held[0] != pack:
-            sealed = (HERE / "packs" / pack[:2] / f"{pack}.age").read_bytes()
+            try:
+                sealed = (HERE / "packs" / pack[:2] / f"{pack}.age").read_bytes()
+            except OSError:
+                raise Damaged(f"The pack {pack} is missing.")
             if hashlib.sha256(sealed).hexdigest() != pack:
-                sys.exit(f"The pack {pack} is damaged.")
+                raise Damaged(f"The pack {pack} is damaged.")
             self.held = (pack, self.open(sealed))
         data = self.held[1][at:at + size]
         data = data if size == raw else run("zstd", "-d", "-c", "-q", data=data)
         if len(data) != raw:
-            sys.exit(f"A part of the pack {pack} is damaged.")
+            raise Damaged(f"A part of the pack {pack} is damaged.")
         return data
 
 
 def bring_back(backup, date, to, only):
-    head, folders, links = backup.date(date), [], []
+    head, folders, links, lost = backup.date(date), [], [], 0
     lines = b"".join(backup.part(*part) for part in head["parts"]).splitlines()
     for item in map(json.loads, lines):
         names = item["path"].split("\\")
@@ -68,6 +79,11 @@ def bring_back(backup, date, to, only):
         except FileExistsError:
             print("is there already:", path)
             continue
+        except Damaged as why:
+            path.unlink()
+            lost += 1
+            print("NOT BACK:", path, "-", why)
+            continue
         os.utime(path, (time, time))
         if "mode" in item:
             os.chmod(path, item["mode"])
@@ -81,9 +97,13 @@ def bring_back(backup, date, to, only):
         os.utime(path, (time, time))
         if mode:
             os.chmod(path, mode)
+    if lost:
+        sys.exit(f"{lost} files are not back, because something of them is missing or damaged.")
 
 
 def main():
+    # Not every console can show every name.
+    sys.stdout.reconfigure(errors="replace")
     words = sys.argv[1:]
     key = None
     if "--key" in words:
@@ -96,12 +116,19 @@ def main():
     if len(words) < 2 or words[0] not in dates:
         sys.exit("python3 restore.py DATE FOLDER [PATH]\nWithout anything it shows the dates.")
     only = [name for name in words[2].replace("/", "\\").split("\\") if name] if len(words) > 2 else []
+    text = pathlib.Path(key).read_bytes() if key else run("age", "-d", str(HERE / "key.age"))
+    # There can be other lines around it, as in the file with the recovery key.
+    secret = next((line.strip() for line in text.splitlines() if line.startswith(b"AGE-SECRET-KEY-")), None)
+    if secret is None:
+        sys.exit("There is no key in this file.")
     with tempfile.TemporaryDirectory() as folder:
-        if key is None:
-            key = os.path.join(folder, "key.txt")
-            with open(os.open(key, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as file:
-                file.write(run("age", "-d", str(HERE / "key.age")))
-        bring_back(Backup(key), words[0], pathlib.Path(words[1]), only)
+        key = os.path.join(folder, "key.txt")
+        with open(os.open(key, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as file:
+            file.write(secret + b"\n")
+        try:
+            bring_back(Backup(key), words[0], pathlib.Path(words[1]), only)
+        except Damaged as why:
+            sys.exit(f"The list of this date cannot be read. {why}")
 
 
 main()
