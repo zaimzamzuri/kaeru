@@ -396,3 +396,35 @@ fn only_folders_in_step() {
     assert_eq!(out.status.code(), Some(2));
     assert!(said(&["backup"]).contains("does not know"), "{}", said(&["backup"]));
 }
+
+/// From a new vault to a letter that another program changes, on every system.
+#[test]
+fn a_vault_with_real_programs() {
+    let place = Place::new();
+    let kaeru = |words: &[&str]| {
+        let mut command = place.command(words);
+        command.env("KAERU_PASSWORD", "a flat green frog").env("KAERU_NEW_PASSWORD", "a flat green frog");
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{words:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    std::fs::create_dir(place.at("from/Letters")).unwrap();
+    std::fs::write(place.at("from/Letters/frog.txt"), "Dear frog").unwrap();
+    assert!(kaeru(&["vault", "new", "Private"]).contains("locks in"));
+    assert!(kaeru(&["vault", "add", "1", "from/Letters"]).starts_with("1 file put in, 9 B."));
+    assert_eq!(kaeru(&["vault", "print", "private", "Letters/frog.txt"]), "Dear frog");
+    let copy = PathBuf::from(kaeru(&["vault", "lend", "1", "Letters/frog.txt"]));
+    std::fs::write(&copy, "Dear green frog").unwrap();
+    kaeru(&["vault", "done", "1", "Letters/frog.txt"]);
+    assert!(!copy.exists());
+    assert!(kaeru(&["vault", "lock"]).ends_with("is locked."));
+    assert!(!place.kaeru(&["vault", "files", "1"]).status.success(), "nobody looks into a locked vault");
+    // The service has nothing to do now. A new one knows the vault, and has it locked.
+    kaeru(&["quit"]);
+    assert!(kaeru(&["vault"]).ends_with("locked"));
+    kaeru(&["vault", "unlock", "1"]);
+    assert!(kaeru(&["vault", "take", "1", "Letters", "--to", "to"]).starts_with("1 file brought out"));
+    assert_eq!(std::fs::read_to_string(place.at("to/Letters/frog.txt")).unwrap(), "Dear green frog");
+    let again = place.command(&["vault", "take", "1", "--to", "to"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&again.stderr).contains("--if-exists"), "it asks what to do with a taken name");
+}

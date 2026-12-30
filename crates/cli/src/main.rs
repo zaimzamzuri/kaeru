@@ -14,6 +14,7 @@ mod send;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod show;
 mod sync;
+mod vault;
 #[cfg(windows)]
 mod who;
 
@@ -51,7 +52,7 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 33] = [
+const WITH_VALUE: [&str; 36] = [
     "--backup",
     "--every",
     "--from",
@@ -85,8 +86,11 @@ const WITH_VALUE: [&str; 33] = [
     "--months",
     "--metered",
     "--battery",
+    "--idle",
+    "--in",
+    "--screen",
 ];
-const ALONE: [&str; 13] = [
+const ALONE: [&str; 15] = [
     "--verify",
     "--online",
     "--detach",
@@ -100,6 +104,8 @@ const ALONE: [&str; 13] = [
     "--found",
     "--clipboard",
     "--no-wait",
+    "--bin",
+    "--yes",
 ];
 
 impl Words {
@@ -164,6 +170,7 @@ fn main() -> ExitCode {
                 "phone" => phone::HELP,
                 "send" => send::HELP,
                 "offsite" => offsite::HELP,
+                "vault" => vault::HELP,
                 _ => "",
             };
             if help && !about.is_empty() {
@@ -194,9 +201,10 @@ fn main() -> ExitCode {
 
 async fn run(command: &str, words: &Words) -> Result<u8> {
     #[cfg(windows)]
-    let known = ["quit", "sync", "phone", "send", "offsite"].contains(&command) || jobs::KNOWN.contains(&command);
+    let known =
+        ["quit", "sync", "phone", "send", "offsite", "vault"].contains(&command) || jobs::KNOWN.contains(&command);
     #[cfg(not(windows))]
-    let known = ["quit", "sync", "phone", "send", "offsite"].contains(&command);
+    let known = ["quit", "sync", "phone", "send", "offsite", "vault"].contains(&command);
     if !known {
         return usage(format!("Kaeru does not know \"{command}\"."));
     }
@@ -216,6 +224,9 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
     }
     if command == "offsite" {
         return offsite::run(&client, &mut events, words).await;
+    }
+    if command == "vault" {
+        return vault::run(&client, &mut events, words).await;
     }
     if command == "send" {
         return send::run(&client, &mut events, words).await;

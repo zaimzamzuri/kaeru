@@ -252,7 +252,7 @@ impl Ground {
     }
 
     fn is_ours(&self, path: &str) -> bool {
-        path.split('\\').any(|name| name.eq_ignore_ascii_case(OURS))
+        path.split('\\').any(names::is_ours)
     }
 
     /// Something at the top of a drive that the system keeps there for itself.
@@ -332,8 +332,7 @@ impl Ground {
                     out.missed.insert(folder.clone(), "a name in it cannot be read".into());
                     continue;
                 };
-                if name.eq_ignore_ascii_case(OURS) || (folder.is_empty() && self.is_of_the_system(&name.to_lowercase()))
-                {
+                if names::is_ours(name) || (folder.is_empty() && self.is_of_the_system(&name.to_lowercase())) {
                     continue;
                 }
                 let in_folder = |name: &str| {

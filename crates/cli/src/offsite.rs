@@ -68,17 +68,17 @@ fn files(n: u64) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
-fn whole(path: &str) -> Result<PathBuf> {
+pub fn whole(path: &str) -> Result<PathBuf> {
     std::path::absolute(path).map_err(|e| Trouble::Other(format!("{path}: {e}")))
 }
 
-fn clock(ms: &Value) -> String {
+pub fn clock(ms: &Value) -> String {
     let t = platform::local(ms.as_i64().unwrap_or(0));
     format!("{}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
 }
 
 /// Asks for something that nobody beside the user should see.
-fn secret(from: &str, question: &str) -> Result<String> {
+pub fn secret(from: &str, question: &str) -> Result<String> {
     if let Ok(given) = std::env::var(from) {
         return Ok(given);
     }
@@ -101,11 +101,11 @@ fn secret(from: &str, question: &str) -> Result<String> {
     }
 }
 
-fn new_password() -> Result<String> {
+pub fn new_password(what: &str) -> Result<String> {
     if let Ok(given) = std::env::var("KAERU_NEW_PASSWORD") {
         return Ok(given);
     }
-    eprintln!("Choose a password. Without it nobody can open this backup again, not even you, and not even Kaeru.");
+    eprintln!("Choose a password. Without it nobody can open this {what} again, not even you, and not even Kaeru.");
     let one = secret("KAERU_NEW_PASSWORD", "New password:")?;
     if one != secret("KAERU_NEW_PASSWORD", "The same again:")? {
         return Err(Trouble::Other("These are two different ones.".into()));
@@ -445,7 +445,7 @@ pub async fn run(client: &Client, events: &mut Events, words: &Words) -> Result<
                 let mut new =
                     json!({ "sources": sources, "place": place, "secret": secret, "name": words.value("--name") });
                 new["wishes"] = json!(wishes(words, &Value::Null)?);
-                new["password"] = new_password()?.into();
+                new["password"] = new_password("backup")?.into();
                 call("offsite_new", new).await?
             };
             if !json && what == "new" {
@@ -663,7 +663,8 @@ pub async fn run(client: &Client, events: &mut Events, words: &Words) -> Result<
         "password" => {
             let id = id()?;
             let old = secret("KAERU_PASSWORD", "The password of now, or the recovery key:")?;
-            let view = call("offsite_password", json!({ "id": id, "old": old, "new": new_password()? })).await?;
+            let view =
+                call("offsite_password", json!({ "id": id, "old": old, "new": new_password("backup")? })).await?;
             say(&view, "From now on the new password opens it.");
         }
         "forget" => {

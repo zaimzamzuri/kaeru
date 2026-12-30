@@ -85,13 +85,22 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
         if let Ok(far) = &*far {
             pass_on(far.listen(), events.clone());
         }
+        // Folders that are really locked.
+        let vaults = vault::Hub::open(vault::Setup { data: home.data.clone(), moments: listen.is_none() });
+        let vaults = Arc::new(vaults.inspect_err(|e| eprintln!("{e}")));
+        if let Ok(vaults) = &*vaults {
+            pass_on(vaults.listen(), events.clone());
+        }
         let clients = server.clients();
         let (asks, ends, folders, pages, away) = (jobs.clone(), quit.clone(), hub.clone(), page.clone(), far.clone());
+        let sealed = vaults.clone();
         // Backups that come by themselves, folders that are kept the same, and phones need somebody who is there.
         let is_needed = || {
             let in_step = hub.as_ref().as_ref().is_ok_and(sync::Hub::is_on);
             let far = far.as_ref().as_ref().is_ok_and(offsite::Hub::is_on);
-            jobs.has_timetable() || in_step || far || page.as_ref().as_ref().is_ok_and(portal::Hub::is_on)
+            // An open vault has to be locked by somebody.
+            let open = vaults.as_ref().as_ref().is_ok_and(vault::Hub::is_on);
+            jobs.has_timetable() || in_step || far || open || page.as_ref().as_ref().is_ok_and(portal::Hub::is_on)
         };
         let call = move |what: &str, args: &Value| match what {
             "quit" => {
@@ -110,6 +119,10 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
             },
             _ if offsite::hub::knows(what) => match &*away {
                 Ok(far) => far.call(what, args),
+                Err(why) => Err(why.clone()),
+            },
+            _ if vault::hub::knows(what) => match &*sealed {
+                Ok(vaults) => vaults.call(what, args),
                 Err(why) => Err(why.clone()),
             },
             _ => asks.call(what, args),
@@ -134,6 +147,9 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
         }
         if let Ok(page) = &*page {
             page.close();
+        }
+        if let Ok(vaults) = &*vaults {
+            vaults.close();
         }
         if let Ok(far) = &*far {
             far.close();

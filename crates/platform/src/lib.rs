@@ -28,6 +28,10 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// In this folder lie readable copies of files from vaults while other programs have them open. Whatever goes through folders by
+/// itself leaves it out.
+pub const LENT: &str = ".kaeru-lent";
+
 /// Milliseconds since 1970.
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)

@@ -1,0 +1,25 @@
+[package]
+name = "vault"
+description = "Folders that are really locked: every file and every name in them is sealed, in a format that others read too."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes-kw.workspace = true
+aes-siv.workspace = true
+blake3.workspace = true
+data-encoding.workspace = true
+engine.workspace = true
+platform.workspace = true
+ring.workspace = true
+scrypt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

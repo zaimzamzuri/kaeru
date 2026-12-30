@@ -36,6 +36,10 @@ impl Leave {
 
     /// `path` is where it is on this PC, with its name.
     pub fn takes(&self, path: &std::path::Path) -> bool {
+        // Readable copies out of vaults never go anywhere by themselves.
+        if path.file_name().is_some_and(|n| n == platform::LENT) {
+            return true;
+        }
         if self.names.is_empty() && self.paths.is_empty() {
             return false;
         }

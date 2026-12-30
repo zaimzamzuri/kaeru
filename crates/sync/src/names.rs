@@ -12,11 +12,16 @@ pub fn is_sound(path: &str) -> bool {
     path.len() <= 32_000 && path.split('\\').all(is_name)
 }
 
+/// What Kaeru keeps for itself, and readable copies out of vaults, never go to another device.
+pub fn is_ours(name: &str) -> bool {
+    [OURS, platform::LENT].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
 fn is_name(name: &str) -> bool {
     if name.is_empty() || name.encode_utf16().count() > 255 || name.ends_with(['.', ' ']) {
         return false;
     }
-    if name.chars().any(|c| c < ' ' || r#"<>:"/\|?*"#.contains(c)) || name.eq_ignore_ascii_case(OURS) {
+    if name.chars().any(|c| c < ' ' || r#"<>:"/\|?*"#.contains(c)) || is_ours(name) {
         return false;
     }
     // Windows opens a device for these, whatever comes after the point.

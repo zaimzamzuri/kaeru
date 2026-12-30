@@ -11,6 +11,7 @@ name = "kaeru-cli"
 path = "src/main.rs"
 
 [dependencies]
+data-encoding.workspace = true
 engine.workspace = true
 link.workspace = true
 platform.workspace = true

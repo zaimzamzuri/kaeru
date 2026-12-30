@@ -1,0 +1,9 @@
+This folder is a vault. Everything in it is sealed with a password: what is in the files, their names, and how they lie in folders.
+
+To open it
+  With Kaeru: Vault > Open one that is there, and choose this folder.
+  Without Kaeru: with Cryptomator, a free program for Windows, macOS, Linux, Android and iPhone. A vault of Kaeru has its format.
+
+Please do not change, rename or remove anything in here by hand, except this text. You can copy or back up the whole folder: it stays sealed.
+
+Nobody can open it without its password or its recovery key. Not even whoever made Kaeru.
