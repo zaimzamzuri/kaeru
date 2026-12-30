@@ -30,8 +30,13 @@ pub fn data_folder() -> io::Result<PathBuf> {
 fn board(program: &str, give: Option<&str>) -> io::Result<Vec<u8>> {
     use std::io::Write;
     let mut command = Command::new(program);
-    // Without this they take letters for something else than they are.
-    command.env("LC_CTYPE", "UTF-8").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // Without this they take letters for something else than they are. LC_ALL would count for more, whatever it says.
+    command
+        .env_remove("LC_ALL")
+        .env("LC_CTYPE", "UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     if let Ok(name) = std::env::var("KAERU_PASTEBOARD") {
         command.args(["-pboard", &name]);
     }

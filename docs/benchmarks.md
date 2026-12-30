@@ -33,6 +33,15 @@ Both files were the same as the original afterwards. The service never used more
 
 Afterwards all files had the same names, sizes, times and SHA-256 sums on both. A large file that only got another name took no traffic. When Kaeru was ended in the middle of a file of 252 MB, on either side, only the rest went over the network after the new start.
 
+**Sent once,** between the same two computers. Measured on 30 December 2026, from the command to the last file in its place, so counting, asking and the list are in these times.
+
+| What | Size | Took | Speed |
+| --- | ---: | ---: | ---: |
+| Windows → Mac: 1,507 files, one of them 315 MB | 371 MB | 6.4 s | 58 MB/s |
+| Mac → Windows: 802 files, one of them 210 MB | 214 MB | 7.2 s | 30 MB/s |
+
+Afterwards names, sizes, times and SHA-256 sums were the same. When Kaeru on the Mac was killed in the middle of a file of 315 MB, no half file was to be seen, and it went on from the last safe point.
+
 **On one computer.** Measured on 29 December 2026 with two Kaeru services on the same computer, which spoke to each other over 127.0.0.1, both folders on one SATA SSD. **No network is in these numbers.** Between two computers, the network is usually the slowest part: a cable of 1 Gbit/s carries at most about 110 MB/s.
 
 | What | Size | Said before Start | Took | Speed |
