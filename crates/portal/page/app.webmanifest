@@ -1,0 +1,1 @@
+{ "name": "Kaeru", "short_name": "Kaeru", "start_url": "/", "display": "standalone", "background_color": "#101311", "theme_color": "#101311", "icons": [{ "src": "/frog.svg", "sizes": "any", "type": "image/svg+xml" }] }

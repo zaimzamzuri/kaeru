@@ -13,6 +13,7 @@ pub mod index;
 pub mod key;
 pub mod line;
 pub mod names;
+pub mod old;
 mod pull;
 mod scan;
 mod talk;
