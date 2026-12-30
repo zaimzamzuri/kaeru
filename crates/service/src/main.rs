@@ -42,7 +42,7 @@ fn run(home: &Home) -> Result<(), String> {
         let jobs = Jobs::open(&home.data, events.clone())?;
         // Without it everything else goes on, and whoever asks for it hears why it is not there.
         let listen: Option<SocketAddr> = std::env::var("KAERU_LISTEN").ok().and_then(|at| at.parse().ok());
-        let board: Option<Arc<dyn sync::clipboard::Clipboard>> = Some(Arc::new(board::Board(jobs.clone())));
+        let board: Option<Arc<dyn sync::clipboard::Clipboard>> = Some(Arc::new(board::Board::new(&jobs)));
         let setup = sync::Setup { data: home.data.clone(), listen, computer: platform::computer(), clipboard: board };
         let hub = Arc::new(sync::Hub::open(setup).inspect_err(|e| eprintln!("{e}")));
         if let Ok(hub) = &*hub {

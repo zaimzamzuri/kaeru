@@ -13,7 +13,8 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | The same folder on your own computers | **done**, our own ([decision 9](decisions/0009-the-same-folder-on-several-computers.md)); tried between Windows and a Mac |
 | Sync on a Mac | **done**, on the command line ([decision 10](decisions/0010-the-mac-begins-with-sync.md)) |
 | A page for the phone | **done**, off until it is switched on ([decision 11](decisions/0011-a-page-for-the-phone.md)); not tried with a real phone yet |
-| Sending files and the clipboard to another of your computers, a program for Linux, control for AI agents | planned |
+| Sending files and the clipboard once to another of your computers | **done**, on a Mac only texts of the clipboard and only by hand ([decision 12](decisions/0012-sent-once.md)) |
+| A program for Linux, control for AI agents | planned |
 
 ## What it will not be
 

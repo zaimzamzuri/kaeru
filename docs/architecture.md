@@ -18,7 +18,7 @@
 | --- | --- |
 | `crates/platform` | everything that is particular to a system, in `windows` and `macos`, and nearly all unsafe code |
 | `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
-| `crates/sync` | the same folder on several computers: `hub` looks after everything, `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
+| `crates/sync` | the same folder on several computers, and what is sent once: `hub` looks after everything (`hub/send` files, `hub/clip` the clipboard), `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
 | `crates/portal` | the page for phones: `hub` looks after everything, `door` is the web server, `guests` knows who is let in, `places` keeps everybody inside the shared folders, `put` takes files in, `page` is what the phone shows |
 | `crates/link` | the pipe and its messages |
 | `crates/service` | the program that owns the jobs |
@@ -65,6 +65,17 @@ Everyone fetches for themselves, and nobody writes on another computer. An answe
 **Finding each other.** First a question goes to everybody in the network. If that finds nobody, each of the 254 addresses around is asked once: while Windows' firewall holds Kaeru back, an answer only gets in from where the question went.
 
 For tests `KAERU_LISTEN=127.0.0.1:0` lets it listen on this computer only and look for nobody.
+
+## Sent once
+
+[Decision 12](decisions/0012-sent-once.md) says who may do what. A parcel goes through `counting → asked → going → done`, or ends as `refused` or `stopped`.
+
+1. The sender counts, keeps the list of files with size and time in `sync.db`, and offers it. Everything goes over the line that is there already.
+2. The other side answers when its user says yes. It fetches the list, page by page, and checks every name in it: no `..`, and no names that Windows cannot have.
+3. Everything is put into `.kaeru-<number>` in the folder where it will be, hidden: twelve small files at a time, six on a hard disk, and large ones one after the other, four pieces of 2 MB ahead. Every 64 MB come a flush and a note.
+4. Then each file or folder gets its real name in one step, one that is not taken.
+
+The clipboard is a `sync::Clipboard`. On Windows it is the watch that the history uses too, and it runs if either of them is wanted. On a Mac it is `pbcopy` and `pbpaste`.
 
 ## The page for phones
 

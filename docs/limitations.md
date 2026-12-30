@@ -21,7 +21,12 @@
 - **There is no way through the internet.** The computers have to be in the same network, or in a private tunnel such as a VPN.
 - **Sync was tried between one Windows computer and one Mac** in a home network, and with two and three copies of Kaeru on one computer. Two Windows computers, a VPN and large networks were not tried.
 - **While Windows' firewall holds Kaeru back, this computer cannot be called.** It calls the others itself, and then everything goes in both directions. Between two computers that are both held back, one of them has to allow Kaeru.
-- **On a Mac there are only sync and the page for phones,** on the command line. No window, no copying, no backups, and it does not start by itself after a restart.
+- **Sending needs a computer that is connected already.** It is not for other people, and not for the internet.
+- **What is sent is read when it is fetched.** If you change or remove a file before the other side has it, it is left out and named. At most 200,000 files go at once.
+- **The clipboard goes over only while both computers are there.** It takes texts, links and pictures up to 16 MB. What waits for a click is gone when Kaeru ends.
+- **What is copied goes over by itself without a check of what it says,** except for what looks like a password, and that is guessed. Switch it on only for computers that are yours.
+- **On a Mac the clipboard goes over only by hand and only as text,** because Kaeru does not listen to it there.
+- **On a Mac there are only sync, sending and the page for phones,** on the command line. No window, no copying, no backups, and it does not start by itself after a restart.
 - **Between a Mac and Windows** the Finder's tags and extended attributes, links and the mark that makes a file a program do not go along. A program on a Mac stays one when a new version of it comes. An app of the Mac is a folder with links in it, so do not put apps into a shared folder.
 - **Names that Windows cannot have,** such as `a:b.txt` or `con.txt`, stay on the Mac, and Kaeru names them there.
 - **On a Mac the key of the computer is not sealed.** It lies in a folder that only this user can open, as the keys of `ssh` do.
@@ -50,4 +55,4 @@
 - **Network drives** use the same steps, but were not part of the measurements and the crash tests.
 - **The entries in Explorer are under "Show more options"** on Windows 11. Being in the first menu needs a signed package.
 - **The programs are not signed,** so Windows may ask before it starts them.
-- Windows, 64 bit. Sync and the page for phones also on a Mac with Apple's own processor.
+- Windows, 64 bit. Sync, sending and the page for phones also on a Mac with Apple's own processor.

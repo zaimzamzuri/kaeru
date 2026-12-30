@@ -3,7 +3,18 @@
 use crate::jobs::Jobs;
 use sync::clipboard::{About, Clipboard, Given, Tell};
 
-pub struct Board(pub Jobs);
+pub struct Board(#[cfg(windows)] Jobs);
+
+impl Board {
+    #[cfg(windows)]
+    pub fn new(jobs: &Jobs) -> Board {
+        Board(jobs.clone())
+    }
+    #[cfg(not(windows))]
+    pub fn new(_: &Jobs) -> Board {
+        Board()
+    }
+}
 
 #[cfg(windows)]
 impl Clipboard for Board {
