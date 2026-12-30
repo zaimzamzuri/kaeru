@@ -5,18 +5,18 @@
  window, frog          command line
       \                    /
        lines of JSON through a named pipe
-       (on a Mac a socket), open for this user only
+       (elsewhere a socket), open for this user only
                 |
        kaeru-service.exe
        crates/engine     queue, copying, notes (SQLite)
        crates/sync       other computers (only when switched on)
        crates/portal     the page for phones (only when switched on)
-       crates/platform   Windows and macOS: files, disks, clipboard
+       crates/platform   Windows, macOS, Linux: files, disks, clipboard
 ```
 
 | Folder | What is in it |
 | --- | --- |
-| `crates/platform` | everything that is particular to a system, in `windows` and `macos`, and nearly all unsafe code |
+| `crates/platform` | everything that is particular to a system, in `windows`, `macos` and `linux`, what the last two share in `unix`, and nearly all unsafe code |
 | `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
 | `crates/sync` | the same folder on several computers, and what is sent once: `hub` looks after everything (`hub/send` files, `hub/clip` the clipboard), `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
 | `crates/portal` | the page for phones: `hub` looks after everything, `door` is the web server, `guests` knows who is let in, `places` keeps everybody inside the shared folders, `put` takes files in, `page` is what the phone shows |
@@ -24,6 +24,7 @@
 | `crates/service` | the program that owns the jobs |
 | `crates/cli` | the command line and `kaeru bench` |
 | `apps/desktop` | the window (React) and its program (Tauri) |
+| `packaging/linux` | the installer for systemd and the files for a container |
 
 ## One large file
 
@@ -60,7 +61,7 @@ It is a job like any other, so the queue, pauses, crashes, drives that go and fu
 
 Everyone fetches for themselves, and nobody writes on another computer. An answer never contains a path from outside the folder: every name is checked on the way in and on the way out.
 
-**Names.** Between computers a path is always written `a\b`, with an ä as one letter. Two names are the same when they are the same in small letters. On the drive a file keeps the name that it has there: for Windows an ä of one letter and an ä of two are different names, for a Mac they are one.
+**Names.** Between computers a path is always written `a\b`, with an ä as one letter. Two names are the same when they are the same in small letters. On the drive a file keeps the name that it has there: for Windows and Linux an ä of one letter and an ä of two are different names, for a Mac they are one. For Linux `A.txt` and `a.txt` are different names too. `platform::TWO_WAYS` and `platform::TWO_CASES` say what holds here, and of two such files the second is named and left alone.
 
 **Finding each other.** First a question goes to everybody in the network. If that finds nobody, each of the 254 addresses around is asked once: while Windows' firewall holds Kaeru back, an answer only gets in from where the question went.
 
@@ -75,7 +76,7 @@ For tests `KAERU_LISTEN=127.0.0.1:0` lets it listen on this computer only and lo
 3. Everything is put into `.kaeru-<number>` in the folder where it will be, hidden: twelve small files at a time, six on a hard disk, and large ones one after the other, four pieces of 2 MB ahead. Every 64 MB come a flush and a note.
 4. Then each file or folder gets its real name in one step, one that is not taken.
 
-The clipboard is a `sync::Clipboard`. On Windows it is the watch that the history uses too, and it runs if either of them is wanted. On a Mac it is `pbcopy` and `pbpaste`.
+The clipboard is a `sync::Clipboard`. On Windows it is the watch that the history uses too, and it runs if either of them is wanted. On a Mac it is `pbcopy` and `pbpaste`. A Linux server has none, and says so when a line begins.
 
 ## The page for phones
 
@@ -119,3 +120,5 @@ One JSON value on each line. `{"id":1,"cmd":"jobs","args":{}}` gets `{"id":1,"ok
 ## When the service runs
 
 It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. A backup that comes by itself keeps it running, and so do sync and the page for phones. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.
+
+`kaeru-service stay` is for systemd and containers: it never ends by itself, and what goes wrong goes to the one who started it instead of `service.log`. When the system asks it to end, everything is closed in order; the second time it ends at once.

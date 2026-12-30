@@ -19,7 +19,7 @@
 - **On drives without hard links (exFAT, FAT32) a date holds only what was new.** Kaeru puts it together when it restores. By hand you have to look in older dates too, and `Read me.txt` says so. This was tested by switching hard links off, not on such a drive.
 - **Folders are kept the same only while Kaeru runs on both computers.** Whoever was away catches up afterwards.
 - **There is no way through the internet.** The computers have to be in the same network, or in a private tunnel such as a VPN.
-- **Sync was tried between one Windows computer and one Mac** in a home network, and with two and three copies of Kaeru on one computer. Two Windows computers, a VPN and large networks were not tried.
+- **Sync was tried between one Windows computer and one Mac** in a home network, between Windows and Linux on one computer, and with two and three copies of Kaeru on one computer. Two Windows computers, a VPN and large networks were not tried.
 - **While Windows' firewall holds Kaeru back, this computer cannot be called.** It calls the others itself, and then everything goes in both directions. Between two computers that are both held back, one of them has to allow Kaeru.
 - **Sending needs a computer that is connected already.** It is not for other people, and not for the internet.
 - **What is sent is read when it is fetched.** If you change or remove a file before the other side has it, it is left out and named. At most 200,000 files go at once.
@@ -27,12 +27,17 @@
 - **What is copied goes over by itself without a check of what it says,** except for what looks like a password, and that is guessed. Switch it on only for computers that are yours.
 - **On a Mac the clipboard goes over only by hand and only as text,** because Kaeru does not listen to it there.
 - **On a Mac there are only sync, sending and the page for phones,** on the command line. No window, no copying, no backups, and it does not start by itself after a restart.
+- **On Linux there is the same as on a Mac,** without a clipboard. It was tried on Debian and Ubuntu, with systemd and in Docker, all in a virtual computer. The programs for ARM64 were only tried in an emulated processor.
+- **On Linux every folder is listened to on its own,** and the system allows only so many (`fs.inotify.max_user_watches`). Beyond that Kaeru looks at everything regularly, says so, and a change goes over later.
+- **Two files on Linux that Windows takes for one,** such as `A.txt` and `a.txt`: the second one stays where it is and is named. The mark "hidden" and the date when a file was made do not arrive there.
+- **A server that was let into a folder later has to start again for it.** The installer does that. A drive that was connected after the start is only seen after `sudo systemctl restart kaeru`.
+- **A container cannot be found by itself.** Give its address: `kaeru sync pair CODE ADDRESS`.
 - **Between a Mac and Windows** the Finder's tags and extended attributes, links and the mark that makes a file a program do not go along. A program on a Mac stays one when a new version of it comes. An app of the Mac is a folder with links in it, so do not put apps into a shared folder.
-- **Names that Windows cannot have,** such as `a:b.txt` or `con.txt`, stay on the Mac, and Kaeru names them there.
-- **On a Mac the key of the computer is not sealed.** It lies in a folder that only this user can open, as the keys of `ssh` do.
+- **Names that Windows cannot have,** such as `a:b.txt` or `con.txt`, stay on the Mac or on Linux, and Kaeru names them there.
+- **On a Mac and on Linux the key of the computer is not sealed.** It lies in a folder that only this user can open, as the keys of `ssh` do.
 - **Sync copies contents, names, times and attributes.** Permissions and extra streams stay behind. If only the time of a file changes, nobody else hears of it. Links and files that are only online are left out.
 - **What you change in a folder that only takes stays here.** It is neither sent nor undone, until somebody changes the same file elsewhere.
-- **USB drives are looked at every ten minutes** and not listened to, so that Windows can let go of them.
+- **On Windows, USB drives are looked at every ten minutes** and not listened to, so that Windows can let go of them.
 - **A file that another program holds open** is taken over when it is free. Until then it says so.
 - **Sync is no backup.** A mistake goes to the other computers too. Old versions stay in `.kaeru\old` for 30 days, as long as nobody removes them.
 - **Sync on drives without hard links (exFAT, FAT32)** was tested by switching hard links off, not on such a drive.
@@ -41,7 +46,7 @@
 - **A phone reaches this computer only if the firewall of Windows allows it,** only in the same network, and only while Kaeru runs. Kaeru reads the rules and says so, and never changes them.
 - **A phone that sleeps sends nothing.** Leave the page open while files are on their way. Afterwards they go on, as long as the page was not closed. If it was, choose the same file again: it goes on where it was.
 - **A whole folder can be brought only from a computer,** by dropping it on the page. Phones give their browser single files.
-- **What is removed on the page goes to the Recycle Bin of the computer,** if that can take it. Otherwise, and on a Mac, it stays in `.kaeru\old` of the shared folder for 30 days, as does everything that was replaced.
+- **What is removed on the page goes to the Recycle Bin of the computer,** if that can take it. Otherwise, and on a Mac or Linux, it stays in `.kaeru\old` of the shared folder for 30 days, as does everything that was replaced.
 - **Links, hidden files and files that are only online are not shown on the page.** It has no small previews of pictures either.
 - **The clipboard history listens only while Kaeru runs.** It keeps at most 32 MB of one entry, and of a program's own formats only text, its looks, pictures and names of files.
 - **What looks like a password is guessed.** A password made of plain words is not hidden. Leave out the program it comes from, or pause.
@@ -55,4 +60,4 @@
 - **Network drives** use the same steps, but were not part of the measurements and the crash tests.
 - **The entries in Explorer are under "Show more options"** on Windows 11. Being in the first menu needs a signed package.
 - **The programs are not signed,** so Windows may ask before it starts them.
-- Windows, 64 bit. Sync, sending and the page for phones also on a Mac with Apple's own processor.
+- Windows, 64 bit. Sync, sending and the page for phones also on a Mac with Apple's own processor, and on Linux for x86-64 and ARM64.

@@ -42,6 +42,16 @@ Afterwards all files had the same names, sizes, times and SHA-256 sums on both. 
 
 Afterwards names, sizes, times and SHA-256 sums were the same. When Kaeru on the Mac was killed in the middle of a file of 315 MB, no half file was to be seen, and it went on from the last safe point.
 
+**Windows and Linux.** Measured on 30 December 2026 between Windows and a Debian in WSL 2 on the same computer, so **no real network is in these numbers**.
+
+| What | Size | Took | Speed |
+| --- | ---: | ---: | ---: |
+| Kept the same: 1,507 files, one of them 315 MB | 371 MB | 5.2 s | 72 MB/s |
+| Sent once: the same files | 371 MB | 4.1 s | 90 MB/s |
+| One file | 252 MB | 1.8 s | 144 MB/s |
+
+Then 4 bytes in the middle of that last file were changed: 0.26 MB went over. 100 KB more at its end: 0.10 MB went over. Afterwards everything had the same SHA-256 sums.
+
 **On one computer.** Measured on 29 December 2026 with two Kaeru services on the same computer, which spoke to each other over 127.0.0.1, both folders on one SATA SSD. **No network is in these numbers.** Between two computers, the network is usually the slowest part: a cable of 1 Gbit/s carries at most about 110 MB/s.
 
 | What | Size | Said before Start | Took | Speed |

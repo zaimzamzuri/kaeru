@@ -173,6 +173,9 @@ fn share_lines(s: &Value) -> String {
         }
         _ => {}
     }
+    if !text(&s["deaf"]).is_empty() {
+        out += &format!("\n      Changes here are seen every 10 minutes: {}", text(&s["deaf"]));
+    }
     if number(&s["problems"]) > 0 {
         out += &format!("\n      kaeru sync problems {} shows what does not work.", s["id"]);
     }

@@ -147,6 +147,8 @@ struct Work {
     bell: Condvar,
     /// Why the folder cannot be used right now.
     why: Mutex<String>,
+    /// Why the system does not tell what changes in it.
+    deaf: Mutex<String>,
     missed: Mutex<BTreeMap<String, String>>,
     tally: Mutex<Option<Tally>>,
     recount: AtomicBool,
@@ -261,6 +263,8 @@ pub struct ShareView {
     /// off, paused, missing, looking, waiting, comparing, ready, busy, same, trouble
     pub state: &'static str,
     pub why: String,
+    /// Changes are only seen from time to time, because of this.
+    pub deaf: String,
     pub here: Amount,
     pub get: Amount,
     pub send: Amount,
@@ -1122,6 +1126,7 @@ impl Inner {
                 dirty: Mutex::default(),
                 bell: Condvar::new(),
                 why: Mutex::default(),
+                deaf: Mutex::default(),
                 missed: Mutex::default(),
                 tally: Mutex::default(),
                 recount: AtomicBool::new(true),
@@ -1222,7 +1227,9 @@ impl Inner {
                     }
                 }
             };
-            FolderWatch::start(&ground.root, hear).ok()
+            let watch = FolderWatch::start(&ground.root, hear);
+            *locked(&work.deaf) = watch.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
+            watch.ok()
         };
         let mut lanes = Vec::new();
         if work.share.way.takes() {
@@ -2067,6 +2074,7 @@ impl Inner {
             looked: s.looked,
             state,
             why,
+            deaf: work.as_ref().map(|w| locked(&w.deaf).clone()).unwrap_or_default(),
             left_ms: work.as_ref().filter(|_| to_do).and_then(|w| self.left(w, &get, &send)),
             here: tally.here,
             get,

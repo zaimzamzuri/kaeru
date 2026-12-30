@@ -113,6 +113,7 @@ function One({ share, devices, attempt, change }: { share: Share; devices: Devic
         <span title={names}><b>{names || "–"}</b><small>with</small></span>
         <span><b>{size(share.here.bytes)}</b><small>{files(share.here.files)}</small></span>
       </div>
+      {share.deaf && <p className="now"><span>Changes here are seen every 10 minutes: {share.deaf}</span></p>}
       {share.problems > 0 && <button className="quiet" aria-expanded={seen} onClick={() => setSeen(!seen)}>{seen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}{files(share.problems)} not in step</button>}
       {seen && share.problems > 0 && (
         <>

@@ -10,11 +10,12 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | Clipboard history with search, pictures and pinned entries | **done** |
 | Report about duplicates, hidden folders | **done** |
 | Backups with every version, restore and an estimate of the time | **done**, our own ([decision 6](decisions/0006-backups-of-our-own.md)); to drives of this computer |
-| The same folder on your own computers | **done**, our own ([decision 9](decisions/0009-the-same-folder-on-several-computers.md)); tried between Windows and a Mac |
+| The same folder on your own computers | **done**, our own ([decision 9](decisions/0009-the-same-folder-on-several-computers.md)); tried between Windows and a Mac, and between Windows and Linux |
 | Sync on a Mac | **done**, on the command line ([decision 10](decisions/0010-the-mac-begins-with-sync.md)) |
 | A page for the phone | **done**, off until it is switched on ([decision 11](decisions/0011-a-page-for-the-phone.md)); not tried with a real phone yet |
 | Sending files and the clipboard once to another of your computers | **done**, on a Mac only texts of the clipboard and only by hand ([decision 12](decisions/0012-sent-once.md)) |
-| A program for Linux, control for AI agents | planned |
+| Sync, sending and the page for phones on a Linux server | **done**, with systemd or as a container ([decision 13](decisions/0013-linux-for-servers.md)) |
+| Backups to another place, a vault, control for AI agents | planned |
 
 ## What it will not be
 

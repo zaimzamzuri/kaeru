@@ -39,6 +39,14 @@ fn opened(number: i32) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(number) })
 }
 
+/// The system only listens to so many. What it says then sounds like a full disk.
+fn no_more(e: io::Error, code: i32, name: &str) -> io::Error {
+    if e.raw_os_error() != Some(code) {
+        return e;
+    }
+    io::Error::new(io::ErrorKind::QuotaExceeded, format!("Linux listens to no more folders for this user ({name})."))
+}
+
 /// Waits until one of them has something to say. True: the first one has.
 fn wait(first: &OwnedFd, second: Option<&OwnedFd>, most: i32) -> io::Result<bool> {
     let one = |fd: &OwnedFd| libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
@@ -63,7 +71,8 @@ struct Tree {
 impl Tree {
     fn new(root: PathBuf) -> io::Result<Tree> {
         // SAFETY: only numbers go in.
-        let ear = opened(unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) })?;
+        let ear = opened(unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) })
+            .map_err(|e| no_more(e, libc::EMFILE, "fs.inotify.max_user_instances"))?;
         let mut tree = Tree { ear, root, top: -1, folders: HashMap::new() };
         tree.top = tree.ask(Path::new(""))?;
         tree.add(PathBuf::new(), None)?;
@@ -74,7 +83,7 @@ impl Tree {
         let full = text(&self.root.join(folder))?;
         // SAFETY: the path ends with a zero and lives as long as the call.
         let number = unsafe { libc::inotify_add_watch(self.ear.as_raw_fd(), full.as_ptr(), WHAT) };
-        worked(number)?;
+        worked(number).map_err(|e| no_more(e, libc::ENOSPC, "fs.inotify.max_user_watches"))?;
         // One that was moved keeps its number and has a new place now.
         self.folders.insert(number, folder.into());
         Ok(number)
@@ -87,7 +96,7 @@ impl Tree {
             match self.ask(&folder) {
                 Ok(_) => {}
                 // There are only so many. Without all of them this would be a lie.
-                Err(e) if e.raw_os_error() == Some(libc::ENOSPC) => return Err(e),
+                Err(e) if e.kind() == io::ErrorKind::QuotaExceeded => return Err(e),
                 // It is gone again, or nobody may look into it.
                 Err(_) => continue,
             }

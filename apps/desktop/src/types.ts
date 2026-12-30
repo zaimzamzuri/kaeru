@@ -83,7 +83,7 @@ export type Partner = {
 };
 export type Share = {
   id: number; folder: string; label: string; path: string; way: SyncWay; leave_out: string[]; days: number; paused: boolean; started: boolean;
-  looked: boolean; state: "off" | "paused" | "missing" | "looking" | "waiting" | "comparing" | "ready" | "busy" | "same" | "trouble"; why: string;
+  looked: boolean; state: "off" | "paused" | "missing" | "looking" | "waiting" | "comparing" | "ready" | "busy" | "same" | "trouble"; why: string; deaf: string;
   here: Count; get: Count; send: Count; small: number; gone: number; old: number; conflicts: number; now: string; down: number; up: number;
   fetched: number; given: number; left_ms: number | null; reading: { files: number; bytes: number; of: number }; problems: number;
   partners: Partner[]; same: number | null; kept: string;
