@@ -26,6 +26,9 @@ type Result<T> = std::result::Result<T, String>;
 const MINUTE: i64 = 60_000;
 /// After a failure it is tried again after so many minutes, and then once in so many.
 const AGAIN: [i64; 4] = [5, 15, 30, 60];
+/// So often it is looked whether the line costs something now.
+const EVERY: Duration = Duration::from_secs(20);
+const HELD: &str = "It stopped because the connection is metered now, and goes on from there.";
 /// So long the key stays in memory after it was last used.
 const OPEN: Duration = Duration::from_secs(15 * 60);
 /// Shorter ones are found by trying.
@@ -33,6 +36,18 @@ const SHORTEST: usize = 8;
 
 pub struct Setup {
     pub data: PathBuf,
+    /// What goes over the line costs something now.
+    pub metered: Asks,
+    /// There is no plug.
+    pub battery: Asks,
+}
+
+pub type Asks = Arc<dyn Fn() -> bool + Send + Sync>;
+
+impl Setup {
+    pub fn usual(data: PathBuf) -> Setup {
+        Setup { data, metered: Arc::new(platform::is_metered), battery: Arc::new(platform::on_battery) }
+    }
 }
 
 /// What is done with a backup right now.
@@ -50,6 +65,9 @@ enum What {
 
 struct Work {
     what: What,
+    /// It has to stop when the line begins to cost something.
+    careful: bool,
+    held: AtomicBool,
     flow: Flow,
     show: Show,
     began: i64,
@@ -73,7 +91,10 @@ struct Count {
 }
 
 struct Inner {
+    setup: Setup,
     notes: Notes,
+    /// For what those wait that would be due.
+    waits: Mutex<HashMap<i64, &'static str>>,
     works: Mutex<HashMap<i64, Arc<Work>>>,
     /// How the last restore or check ended.
     came: Mutex<HashMap<i64, Value>>,
@@ -136,6 +157,8 @@ impl Hub {
         std::fs::create_dir_all(&setup.data).map_err(|e| format!("{}: {e}", setup.data.display()))?;
         let inner = Arc::new(Inner {
             notes: Notes::open(&setup.data)?,
+            setup,
+            waits: Mutex::default(),
             works: Mutex::default(),
             came: Mutex::default(),
             keys: Mutex::default(),
@@ -314,7 +337,12 @@ impl Inner {
     }
 
     fn keep(self: &Arc<Self>) {
+        let mut asked = Instant::now();
         while !self.end.load(Ordering::SeqCst) {
+            if asked.elapsed() > EVERY {
+                asked = Instant::now();
+                self.hold();
+            }
             let soonest = self.start_due().unwrap_or(None);
             let mut news: HashSet<i64> = std::mem::take(&mut *locked(&self.changed));
             {
@@ -342,7 +370,8 @@ impl Inner {
                 Duration::from_millis(500)
             };
             // A computer that slept does not know how long.
-            let wait = wait.min(Duration::from_secs(60));
+            let most = if locked(&self.waits).is_empty() { Duration::from_secs(60) } else { EVERY };
+            let wait = wait.min(most);
             let bell = self.bell.1.wait_timeout_while(locked(&self.bell.0), wait, |b| !*b);
             *bell.unwrap_or_else(std::sync::PoisonError::into_inner).0 = false;
         }
@@ -353,16 +382,47 @@ impl Inner {
         let now = platform::now();
         let mut soonest: Option<i64> = None;
         for b in self.notes.all()? {
-            let Some(at) = due(&b) else { continue };
             // A clock that was wrong must not stop backups for years.
-            let at = if at - now > i64::from(b.wishes.every) * MINUTE { now } else { at };
-            if at > now {
-                soonest = Some(soonest.map_or(at - now, |s| s.min(at - now)));
-            } else if !locked(&self.works).contains_key(&b.id) {
+            let longest = i64::from(b.wishes.every) * MINUTE;
+            let left = due(&b).map(|at| if at - now > longest { 0 } else { (at - now).max(0) });
+            let is_time = left == Some(0) && !locked(&self.works).contains_key(&b.id);
+            let why = if is_time { self.waits_for(&b) } else { None };
+            let before = match why {
+                Some(why) => locked(&self.waits).insert(b.id, why),
+                None => locked(&self.waits).remove(&b.id),
+            };
+            if before != why {
+                locked(&self.changed).insert(b.id);
+            }
+            if is_time && why.is_none() {
                 self.start_run(b.id)?;
             }
+            soonest = [soonest, left.filter(|l| *l > 0)].into_iter().flatten().min();
         }
         Ok(soonest.map(|ms| Duration::from_millis(ms as u64)))
+    }
+
+    /// Why it does not begin by itself now, although it is time.
+    fn waits_for(&self, b: &Backup) -> Option<&'static str> {
+        let far = !matches!(b.place, Place::Folder { .. });
+        if far && !b.wishes.metered && (self.setup.metered)() {
+            Some("metered")
+        } else if !b.wishes.battery && (self.setup.battery)() {
+            Some("battery")
+        } else {
+            None
+        }
+    }
+
+    /// The computer is in another network now, in which every byte counts. What goes over the line stops until that is over.
+    fn hold(&self) {
+        let careful: Vec<Arc<Work>> = locked(&self.works).values().filter(|w| w.careful).cloned().collect();
+        if !careful.is_empty() && (self.setup.metered)() {
+            for work in careful {
+                work.held.store(true, Ordering::SeqCst);
+                work.flow.stop.store(true, Ordering::SeqCst);
+            }
+        }
     }
 
     fn is_free(&self, id: i64) -> Result<()> {
@@ -380,11 +440,16 @@ impl Inner {
         what: What,
         work: impl FnOnce(&Inner, &Work) + Send + 'static,
     ) -> Result<()> {
+        let far = !matches!(b.place, Place::Folder { .. });
+        // Whoever starts it on such a line wants that.
+        let careful = what == What::Backup && far && !b.wishes.metered && !(self.setup.metered)();
         let flow = Flow::default();
         // A megabit has a million bits.
         flow.most.store(u64::from(b.wishes.limit) * 125_000, Ordering::Relaxed);
         let one = Arc::new(Work {
             what,
+            careful,
+            held: AtomicBool::new(false),
             flow,
             show: Show::default(),
             began: platform::now(),
@@ -453,6 +518,7 @@ impl Inner {
             "vain": b.vain,
             "last": b.last,
             "next": due(b),
+            "waits": locked(&self.waits).get(&b.id),
             "dates": dates,
             "stored": stored,
             "open": open,
@@ -756,7 +822,7 @@ impl Inner {
             return Err("This backup was only opened. This computer can go on with it, then it makes new dates.".into());
         }
         self.start(&b, What::Backup, move |me, w| {
-            let began = Instant::now();
+            let (began, before) = (Instant::now(), me.notes.backup(id).ok().and_then(|b| b.tried));
             let done = me.notes.change(id, |b| b.tried = Some(platform::now())).map_err(Trouble::Other).and_then(|b| {
                 let marker =
                     open_up(&b.marker)?.try_into().map_err(|_| "The notes of this backup are damaged.".to_string())?;
@@ -770,6 +836,11 @@ impl Inner {
                     (b.done, b.problem, b.vain) = (Some(platform::now()), String::new(), 0);
                     b.last = Last { sent, time, ..done.last };
                     b.looked = if done.looked { Some(platform::now()) } else { b.looked };
+                }
+                // It is still due, and goes on when it may.
+                Err(Trouble::Stopped) if w.held.load(Ordering::SeqCst) => {
+                    b.tried = before;
+                    b.last = Last { sent, time, note: HELD.into(), ..Last::default() };
                 }
                 // The user wanted that. It begins again at its usual time.
                 Err(Trouble::Stopped) => b.last = Last { sent, time, ..Last::default() },
@@ -982,7 +1053,7 @@ impl Inner {
                 Ok(speed) => {
                     let limit = u64::from(wishes.limit) * 125_000;
                     let speed = if limit > 0 { speed.min(limit) } else { speed }.max(1);
-                    json!({ "speed": speed, "time": bytes as f64 / speed as f64 * 1000.0, "online": online })
+                    json!({ "speed": speed, "time": (bytes as f64 / speed as f64 * 1000.0) as i64, "online": online })
                 }
                 Err(e) => json!({ "problem": say(e), "online": online }),
             };
@@ -1244,5 +1315,77 @@ impl Work {
             "began": self.began,
             "stopping": self.flow.is_over(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_waits_while_every_byte_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("work")).unwrap();
+        std::fs::write(dir.path().join("work/a.txt"), "a").unwrap();
+        let metered = Arc::new(AtomicBool::new(true));
+        let asks = metered.clone();
+        let setup = Setup {
+            data: dir.path().join("notes"),
+            metered: Arc::new(move || asks.load(Ordering::SeqCst)),
+            battery: Arc::new(|| true),
+        };
+        let hub = Hub::open(setup).unwrap();
+        let i = &hub.inner;
+        // Nobody is at this place, so what begins tries again and again.
+        let nowhere =
+            json!({ "kind": "s3", "endpoint": "http://127.0.0.1:1", "region": "", "bucket": "b", "key": "k" });
+        let place: Place = serde_json::from_value(nowhere).unwrap();
+        let keys = seal::new("a green frog").unwrap();
+        let new = Backup {
+            id: 0,
+            token: "t".into(),
+            name: "work".into(),
+            roots: i.roots(&[dir.path().join("work")], &place, &[]).unwrap(),
+            place,
+            secret: seal_up(b"s").unwrap(),
+            public: keys.public,
+            key: keys.sealed,
+            marker: seal_up(&keys.marker.0).unwrap(),
+            wishes: Wishes::default(),
+            created: platform::now() - 86_400_000,
+            tried: None,
+            done: None,
+            looked: None,
+            problem: String::new(),
+            vain: 0,
+            last: Last::default(),
+            since: None,
+        };
+        let id = i.notes.add(&new).unwrap();
+        let view = || hub.call("offsite_view", &json!({ "id": id })).unwrap();
+        let until = |what: &str, look: &dyn Fn(&Value) -> bool| {
+            let began = Instant::now();
+            while !look(&view()) {
+                assert!(began.elapsed() < Duration::from_secs(20), "{what}: {:#}", view());
+                i.wake();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        until("it waits", &|v| v["waits"] == "metered" && v["work"].is_null());
+        metered.store(false, Ordering::SeqCst);
+        until("it begins", &|v| v["waits"].is_null() && !v["work"].is_null());
+        // The computer is on another line now.
+        metered.store(true, Ordering::SeqCst);
+        i.hold();
+        until("it stops", &|v| v["work"].is_null() && v["waits"] == "metered");
+        assert_eq!((&view()["last"]["note"], &view()["tried"]), (&json!(HELD), &Value::Null));
+        // Whoever says "now" means it.
+        hub.call("offsite_now", &json!({ "id": id })).unwrap();
+        i.hold();
+        assert!(!view()["work"]["stopping"].as_bool().unwrap());
+        hub.call("offsite_stop", &json!({ "id": id })).unwrap();
+        until("it ends", &|v| v["work"].is_null() && v["waits"].is_null());
+        i.notes.change(id, |b| (b.wishes.battery, b.wishes.metered, b.tried) = (false, true, None)).unwrap();
+        until("the plug", &|v| v["waits"] == "battery");
     }
 }

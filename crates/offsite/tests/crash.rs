@@ -11,7 +11,7 @@ use std::time::Duration;
 #[test]
 fn as_the_program() {
     let Ok(dir) = std::env::var("KAERU_LAB") else { return };
-    let hub = offsite::Hub::open(offsite::Setup { data: PathBuf::from(dir).join("notes") }).unwrap();
+    let hub = offsite::Hub::open(offsite::Setup::usual(PathBuf::from(dir).join("notes"))).unwrap();
     hub.call("offsite_now", &json!({ "id": 1 })).unwrap();
     std::thread::sleep(Duration::from_secs(20));
 }

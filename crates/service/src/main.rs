@@ -80,7 +80,7 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
             pass_on(page.listen(), events.clone());
         }
         // Backups somewhere else.
-        let far = offsite::Hub::open(offsite::hub::Setup { data: home.data.clone() });
+        let far = offsite::Hub::open(offsite::Setup::usual(home.data.clone()));
         let far = Arc::new(far.inspect_err(|e| eprintln!("{e}")));
         if let Ok(far) = &*far {
             pass_on(far.listen(), events.clone());

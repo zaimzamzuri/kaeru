@@ -1,7 +1,8 @@
-import { ChevronDown, ChevronRight, File, FolderOpen, FolderPlus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, File, FolderOpen, FolderPlus, HardDrive, LockKeyhole, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Try } from "./App";
 import { ask, choose, hear, system } from "./bridge";
+import { NewFar } from "./Far";
 import { drive, driveName, EVERY, every, files, lasts, leaf, size } from "./format";
 import type { Backup, BackupWishes, Drive, Estimate, Keep } from "./types";
 
@@ -9,7 +10,7 @@ export const USUAL: BackupWishes = { every: 60, keep: { latest: 10, hours: 24, d
 const KEEP: [keyof Keep, string][] = [["latest", "The newest"], ["hours", "Hourly"], ["days", "Daily"], ["weeks", "Weekly"], ["months", "Monthly"]];
 
 /** How often, what stays and what is left out. */
-export function WishList({ wishes, change }: { wishes: BackupWishes; change: (w: BackupWishes) => void }) {
+export function WishList({ wishes, change, mbit }: { wishes: BackupWishes; change: (w: BackupWishes) => void; mbit?: boolean }) {
   const count = (name: keyof Keep) => (
     <label key={name}>
       <span>{KEEP.find(([n]) => n === name)![1]}</span>
@@ -25,7 +26,7 @@ export function WishList({ wishes, change }: { wishes: BackupWishes; change: (w:
       <label className="long"><span>Leave out<small>One on each line: a name such as node_modules or *.tmp, or a whole path.</small></span>
         <textarea rows={3} spellCheck={false} value={wishes.leave_out.join("\n")} onChange={(e) => change({ ...wishes, leave_out: e.target.value.split("\n") })} />
       </label>
-      <label><span>At most, in MB a second<small>0 is as fast as it goes.</small></span><input type="number" min={0} max={100000} value={wishes.limit} onChange={(e) => change({ ...wishes, limit: Math.max(0, Math.floor(e.target.valueAsNumber || 0)) })} /></label>
+      <label><span>{mbit ? "At most, in megabits a second" : "At most, in MB a second"}<small>0 is as fast as it goes.{mbit && " Lines are sold in megabits: 8 of them are 1 MB."}</small></span><input type="number" min={0} max={100000} value={wishes.limit} onChange={(e) => change({ ...wishes, limit: Math.max(0, Math.floor(e.target.valueAsNumber || 0)) })} /></label>
       <label><span>Also files that are only in the cloud<small>They are downloaded for it. Otherwise they are not in the backup.</small></span><input type="checkbox" role="switch" checked={wishes.online} onChange={(e) => change({ ...wishes, online: e.target.checked })} /></label>
     </div>
   );
@@ -39,7 +40,7 @@ export const HowOften = ({ value, change }: { value: number; change: (n: number)
 );
 
 /** Lines that somebody left empty are no wish. */
-export const tidy = (w: BackupWishes): BackupWishes => ({ ...w, leave_out: w.leave_out.map((l) => l.trim()).filter(Boolean) });
+export const tidy = <W extends BackupWishes>(w: W): W => ({ ...w, leave_out: w.leave_out.map((l) => l.trim()).filter(Boolean) });
 
 /** How much, how fast and how long, before it begins. */
 export function Forecast({ ask: args }: { ask: object | null }) {
@@ -96,9 +97,10 @@ export function Folders({ paths, change, attempt, usual = [] }: { paths: string[
   );
 }
 
-type Props = { sources: string[]; change: (sources: string[]) => void; attempt: Try; close: () => void; started: (id: number) => void };
+type Props = { sources: string[]; change: (sources: string[]) => void; attempt: Try; close: () => void; started: (id: number) => void; far: (id: number) => void };
 
-export function NewBackup({ sources, change, attempt, close, started }: Props) {
+export function NewBackup({ sources, change, attempt, close, started, far }: Props) {
+  const [away, setAway] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [wishes, setWishes] = useState(USUAL);
@@ -125,8 +127,13 @@ export function NewBackup({ sources, change, attempt, close, started }: Props) {
   return (
     <dialog ref={box} onClose={close} aria-labelledby="new" className="roomy">
       <header><h2 id="new">New backup</h2><button className="icon" aria-label="Close" onClick={close}><X size={18} /></button></header>
+      <div className="ways two" role="radiogroup" aria-label="What kind of backup">
+        <button role="radio" aria-checked={!away} onClick={() => setAway(false)}><HardDrive size={20} /><b>On a drive</b><small>Ordinary files in dated folders. Quick to bring back, also without Kaeru.</small></button>
+        <button role="radio" aria-checked={away} onClick={() => setAway(true)}><LockKeyhole size={20} /><b>Offsite</b><small>Sealed with your password, on a server or in S3 storage. For fire, theft and broken disks.</small></button>
+      </div>
       <h3>What</h3>
       <Folders paths={sources} change={change} attempt={attempt} usual={usual} />
+      {away ? <NewFar sources={sources} attempt={attempt} close={close} started={far} /> : <>
       <h3>Where to</h3>
       <button className="target" onClick={() => attempt(async () => { const [folder] = await choose("folder"); if (folder) setTarget(folder); })}><FolderOpen size={18} /><span>{target ?? "Choose a folder on another drive"}</span></button>
       {good.length > 0 && <p className="recent">{good.map((d) => <button key={d.id} className="quiet" aria-pressed={target === at(d)} onClick={() => setTarget(at(d))}>{driveName(d)}, {size(d.free)} free{d.usb && ", USB"}</button>)}</p>}
@@ -138,6 +145,7 @@ export function NewBackup({ sources, change, attempt, close, started }: Props) {
       <button className="quiet" aria-expanded={more} onClick={() => setMore(!more)}>{more ? <ChevronDown size={16} /> : <ChevronRight size={16} />}More</button>
       {more && <WishList wishes={wishes} change={setWishes} />}
       <footer><button onClick={close}>Cancel</button><button className="main" disabled={!ready || busy} onClick={go}>Start the backup</button></footer>
+      </>}
     </dialog>
   );
 }

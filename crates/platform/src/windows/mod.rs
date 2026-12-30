@@ -12,6 +12,7 @@ mod firewall;
 mod keys;
 #[cfg(feature = "lab")]
 pub mod lab;
+mod line;
 mod moments;
 mod process;
 mod seal;
@@ -28,6 +29,7 @@ pub use drives::{Device, Drive, Kept, drives, let_go};
 pub use file::*;
 pub use firewall::gate;
 pub use keys::{Keys, front, to_front};
+pub use line::{is_metered, on_battery};
 pub use moments::{Moment, Moments};
 pub use process::*;
 pub use seal::{seal, unseal};

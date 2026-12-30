@@ -51,7 +51,7 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 31] = [
+const WITH_VALUE: [&str; 33] = [
     "--backup",
     "--every",
     "--from",
@@ -83,6 +83,8 @@ const WITH_VALUE: [&str; 31] = [
     "--days",
     "--weeks",
     "--months",
+    "--metered",
+    "--battery",
 ];
 const ALONE: [&str; 13] = [
     "--verify",

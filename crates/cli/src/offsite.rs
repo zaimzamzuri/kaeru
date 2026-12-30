@@ -46,6 +46,8 @@ Options of new and set:
   --every MINUTES     how often it comes by itself (usually 1440, once a day). 0: only by hand
   --leave-out WHAT    a name such as node_modules or *.tmp, or a path. More than once for more of them
   --mbit N            megabits a second at most, 0 for no limit
+  --metered on|off    whether it also comes by itself on a metered connection (usually off, only known on Windows)
+  --battery on|off    whether it also comes by itself without the plug (usually on)
   --online            also files that have to be downloaded first (OneDrive and others)
   --latest N, --days N, --weeks N, --months N
                       so many of the last dates stay, and of so many days, weeks and months one each
@@ -172,6 +174,14 @@ fn wishes(words: &Words, now: &Value) -> Result<Option<Value>> {
         out.insert("online".into(), true.into());
         changed = true;
     }
+    for name in ["metered", "battery"] {
+        match words.value(&format!("--{name}")) {
+            None => continue,
+            Some(on @ ("on" | "off")) => drop(out.insert(name.into(), (on == "on").into())),
+            Some(_) => return usage(format!("--{name} is on or off.")),
+        }
+        changed = true;
+    }
     let mut keep = Map::new();
     for (switch, name) in [("--latest", "latest"), ("--days", "days"), ("--weeks", "weeks"), ("--months", "months")] {
         if let Some(n) = words.number(switch)? {
@@ -238,6 +248,10 @@ fn how_it_is(b: &Value) -> String {
     }
     if list(&b["sources"]).is_empty() {
         parts.push("only opened".into());
+    } else if b["waits"] == "metered" {
+        parts.push("waits for a connection that is not metered".into());
+    } else if b["waits"] == "battery" {
+        parts.push("waits for the plug".into());
     } else if b["next"].is_i64() {
         parts.push(format!("the next one {}", clock(&b["next"])));
     } else {

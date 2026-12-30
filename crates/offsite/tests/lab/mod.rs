@@ -5,6 +5,8 @@ use offsite::{Hub, Setup};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub const PASSWORD: &str = "a green frog in the rain";
@@ -19,6 +21,8 @@ pub struct Pc {
     pub dir: PathBuf,
     pub place: PathBuf,
     hub: Option<Hub>,
+    /// Whether every byte counts now.
+    pub metered: Arc<AtomicBool>,
 }
 
 /// What a folder holds: the content of every file as text or as its checksum, with its time. Folders have none.
@@ -47,7 +51,7 @@ pub fn tree(root: &Path) -> Tree {
 
 impl Pc {
     pub fn new(dir: &Path, name: &str) -> Pc {
-        let pc = Pc { dir: dir.join(name), place: dir.join("far away"), hub: None };
+        let pc = Pc { dir: dir.join(name), place: dir.join("far away"), hub: None, metered: Arc::default() };
         std::fs::create_dir_all(pc.dir.join("work")).unwrap();
         pc
     }
@@ -68,7 +72,9 @@ impl Pc {
 
     pub fn call(&mut self, what: &str, args: Value) -> Result<Value, String> {
         let data = self.dir.join("notes");
-        self.hub.get_or_insert_with(|| Hub::open(Setup { data }).unwrap()).call(what, &args)
+        let metered = self.metered.clone();
+        let asks = Setup { data, metered: Arc::new(move || metered.load(SeqCst)), battery: Arc::new(|| false) };
+        self.hub.get_or_insert_with(|| Hub::open(asks).unwrap()).call(what, &args)
     }
 
     pub fn ask(&mut self, what: &str, args: Value) -> Value {

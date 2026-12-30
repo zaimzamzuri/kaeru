@@ -87,6 +87,17 @@ pub fn cloud(path: &Path) -> Option<String> {
     })
 }
 
+/// Only Windows is asked for this so far.
+pub fn is_metered() -> bool {
+    false
+}
+
+/// No plug, and so every byte takes something of the battery.
+pub fn on_battery() -> bool {
+    let told = std::process::Command::new("/usr/bin/pmset").args(["-g", "batt"]).output();
+    told.is_ok_and(|t| String::from_utf8_lossy(&t.stdout).contains("'Battery Power'"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

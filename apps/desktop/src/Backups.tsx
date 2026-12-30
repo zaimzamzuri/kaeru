@@ -1,10 +1,11 @@
-import { ArchiveRestore, ChevronRight, FolderOpen, HardDrive, Pause, Play, Plus, X } from "lucide-react";
+import { ArchiveRestore, ChevronRight, FolderOpen, HardDrive, LockKeyhole, Pause, Play, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Try } from "./App";
 import { ask, choose, openFolder, setSystem, system } from "./bridge";
 import { backupSays, files, isAtWork, isOver, part, percent, size, time } from "./format";
+import { FarCard, OpenFar } from "./Far";
 import { Frog } from "./Frog";
-import type { Backup, Job } from "./types";
+import type { Backup, Far, Job } from "./types";
 
 /** The buttons of the run that is on its way, or the one that starts one. */
 export function Run({ backup, job, attempt }: { backup: Backup; job: Job | null; attempt: Try }) {
@@ -57,24 +58,30 @@ export function Awake({ attempt, what = "Backups come by themselves" }: { attemp
   return <div className="notice line-up"><span>{what} only while Kaeru runs.</span><button onClick={() => attempt(async () => setStarts((await setSystem("autostart", true)).autostart))}>Start Kaeru with Windows</button></div>;
 }
 
-export function Backups({ backups, jobs, attempt, open, fresh }: { backups: Backup[]; jobs: Map<number, Job>; attempt: Try; open: (id: number) => void; fresh: () => void }) {
+export function Backups({ backups, fars, jobs, attempt, open, openFar, fresh }: { backups: Backup[]; fars: Far[]; jobs: Map<number, Job>; attempt: Try; open: (id: number) => void; openFar: (id: number) => void; fresh: () => void }) {
+  const [asks, setAsks] = useState(false);
   const find = useCallback(() => attempt(async () => { const [folder] = await choose("folder"); if (folder) open((await ask<Backup>("backup_open", { folder })).id); }), [attempt, open]);
   return (
     <div className="page">
       <header className="top">
         <h1>Backups</h1>
-        <button onClick={find}><ArchiveRestore size={17} />Open a backup</button>
+        <button onClick={find}><ArchiveRestore size={17} />Open one from a drive</button>
+        <button onClick={() => setAsks(true)}><LockKeyhole size={17} />Open an offsite one</button>
         <button className="main" onClick={fresh}><Plus size={17} />New backup</button>
       </header>
-      {backups.length === 0 && (
+      {backups.length + fars.length === 0 && (
         <button className="empty drop" onClick={fresh}>
           <Frog mood="happy" width={132} />
           <h2>Drop folders here to keep them safe</h2>
-          <p>Every date is a folder with ordinary files. You can open it in Explorer on any computer, also without Kaeru.</p>
+          <p>On another drive as ordinary files that open without Kaeru, or offsite, sealed with your password. Best is both.</p>
         </button>
       )}
-      {backups.some((b) => b.next !== null) && <Awake attempt={attempt} />}
+      {[...backups, ...fars].some((b) => b.next !== null) && <Awake attempt={attempt} />}
+      {backups.length > 0 && fars.length > 0 && <h3>On a drive</h3>}
       {backups.map((b) => <One key={b.id} backup={b} job={(b.job && jobs.get(b.job.id)) ?? b.job} attempt={attempt} open={() => open(b.id)} />)}
+      {fars.length > 0 && backups.length > 0 && <h3>Offsite</h3>}
+      {fars.map((f) => <FarCard key={f.id} far={f} attempt={attempt} open={() => openFar(f.id)} />)}
+      {asks && <OpenFar attempt={attempt} close={() => setAsks(false)} opened={(id) => { setAsks(false); openFar(id); }} />}
     </div>
   );
 }

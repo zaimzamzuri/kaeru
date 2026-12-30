@@ -73,12 +73,12 @@ function Change({ backup, attempt, close, gone }: Asked & { gone: () => void }) 
 }
 
 /** The files of one date, a folder at a time. */
-function Browser({ backup, date, restore }: { backup: Backup; date: BackupDate; restore: (paths: string[]) => void }) {
+export function Browser({ what, id, date, here, restore }: { what: "backup_browse" | "offsite_browse"; id: number; date: string; here?: boolean; restore: (paths: string[]) => void }) {
   const [path, setPath] = useState("");
   const [search, setSearch] = useState("");
   const [seen, setSeen] = useState<{ all: number; entries: Seen[] } | string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const get = (from: number) => ask<{ all: number; entries: Seen[] }>("backup_browse", { id: backup.id, date: date.date, path, search, from });
+  const get = (from: number) => ask<{ all: number; entries: Seen[] }>(what, { id, date, path, search, from });
   useEffect(() => {
     let gone = false;
     const soon = setTimeout(() => get(0).then((s) => gone || setSeen(s), (e) => gone || setSeen(String(e))), search ? 200 : 0);
@@ -86,8 +86,8 @@ function Browser({ backup, date, restore }: { backup: Backup; date: BackupDate; 
       gone = true;
       clearTimeout(soon);
     };
-  }, [backup.id, date.date, path, search, backup.here]);
-  useEffect(() => setPicked(new Set()), [date.date]);
+  }, [what, id, date, path, search, here]);
+  useEffect(() => setPicked(new Set()), [date]);
   const into = (to: string) => (setPath(to), setSearch(""));
   const turn = (p: string) => setPicked((all) => { const next = new Set(all); if (!next.delete(p)) next.add(p); return next; });
   const steps = path ? path.split("\\") : [];
@@ -101,7 +101,7 @@ function Browser({ backup, date, restore }: { backup: Backup; date: BackupDate; 
         <label className="search"><Search size={16} /><input type="text" value={search} placeholder="Find a file" aria-label="Find a file in this date" onChange={(e) => setSearch(e.target.value)} /></label>
         <button className="main" onClick={() => restore([...picked])}><RotateCcw size={16} />Restore {picked.size > 0 ? picked.size.toLocaleString() : "everything"}</button>
       </header>
-      {typeof seen === "string" ? <p className="none">{seen}</p> : seen && (
+      {typeof seen === "string" ? <p className="none">{seen}</p> : !seen ? <p className="none">Opens the list</p> : (
         <ul>
           {seen.entries.length === 0 && <li className="none">{search ? "No file has this name" : "Empty"}</li>}
           {seen.entries.map((s) => (
@@ -109,7 +109,7 @@ function Browser({ backup, date, restore }: { backup: Backup; date: BackupDate; 
               <input type="checkbox" checked={picked.has(s.path)} disabled={s.missing} aria-label={`Choose ${s.name}`} onChange={() => turn(s.path)} />
               {s.folder ? <Folder size={18} /> : <File size={18} />}
               {s.folder ? <button className="plain" onClick={() => into(s.path)}>{s.name}</button> : <span className="name">{s.name}</span>}
-              <small>{s.missing ? `Not in it. ${s.text ?? ""}` : s.old ? `From ${s.old}. ${s.text ?? ""}` : search && s.path !== s.name ? s.path.slice(0, -s.name.length - 1) : s.folder ? files(s.files) : when(s.modified)}</small>
+              <small>{s.missing ? `Not in it. ${s.text ?? ""}` : s.old ? `From ${s.old}. ${s.text ?? ""}` : search && s.path !== s.name ? s.path.slice(0, -s.name.length - 1) : s.folder ? files(s.files) : s.link ? `A link to ${s.link}` : when(s.modified)}</small>
               <b>{size(s.size)}</b>
             </li>
           ))}
@@ -170,7 +170,7 @@ export function BackupPage({ backup, job, checks, attempt, back, details }: Prop
             </div>
           </div>
           {mine.map((c) => <CheckCard key={c.id} check={c} attempt={attempt} />)}
-          <Browser backup={backup} date={date} restore={setAsks} />
+          <Browser what="backup_browse" id={id} date={date.date} here={backup.here} restore={setAsks} />
         </>
       )}
       {asks === "change" && <Change backup={backup} attempt={attempt} close={() => setAsks(null)} gone={back} />}

@@ -1,4 +1,4 @@
-import type { Backup, Check, Device, Drive, Ejected, HiddenFolder, Holder, Job, Parcel, Share, State, Who } from "./types";
+import type { Backup, Check, Device, Drive, Ejected, Far, FarWork, HiddenFolder, Holder, Job, Parcel, Share, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -181,6 +181,33 @@ export function backupSays(b: Backup, job: Job | null): { mood: "happy" | "asks"
   const missed = b.dates[0].missed;
   if (missed > 0) return said("happy", last, `${files(missed)} not in it: only in the cloud, or never readable`);
   return said("happy", last, b.next !== null ? `The next one ${b.next <= Date.now() ? "soon" : `${day(b.next).toLowerCase() === "today" ? "" : `${day(b.next)} `}at ${clock(b.next)}`}` : b.sources.length > 0 ? every(0) : "From another computer, for restoring");
+}
+
+/** From 0 to 1. Null: nobody knows how much there is. */
+export const farPart = (w: FarWork): number | null => (["sending", "fetching", "checking"].includes(w.phase) && w.what !== "learn" && w.all > 0 ? Math.min(w.done / w.all, 0.999) : null);
+
+/** How a backup far away is doing. It never says that something is safe while it is not. */
+export function farSays(f: Far): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
+  const small = (t: string) => t.replace(/^[TY]/, (l) => l.toLowerCase());
+  const at = (ms: number) => (ms <= Date.now() + 60_000 ? "soon" : `${day(ms) === "Today" ? "" : `${ms - Date.now() < 86_400_000 * 2 && new Date(ms).getDate() !== new Date().getDate() ? "tomorrow" : day(ms)} `}at ${clock(ms)}`);
+  const none = f.dates.length === 0;
+  const last = none ? "Nothing is safe there yet" : `Last backup ${small(day(f.done ?? f.dates[0].at))}, ${clock(f.done ?? f.dates[0].at)}`;
+  const said = (mood: "happy" | "asks" | "awake" | "asleep", title: string, about = last) => ({ mood, title, about });
+  const w = f.work;
+  if (w) {
+    if (w.stopping) return said("asleep", "Stopping");
+    if (w.what === "restore") return said("awake", w.phase === "looking" ? "Looks what is there" : "Brings files back");
+    if (w.what === "plan") return said("awake", "Looks what is there");
+    if (w.what === "check") return said("awake", "Reads everything there");
+    if (w.what === "learn") return said("awake", "Learns what is there");
+    return said("awake", { looking: "Looks for what has changed", sending: "Sends", listing: "Writes the list", tidying: "Removes old dates", fetching: "Fetches", checking: "Looks whether all is there" }[w.phase], none ? "Nothing is safe there before this is done" : last);
+  }
+  if (f.sources.length === 0) return said("asleep", "Opened, for restoring", none ? "" : `The last date is of ${small(day(f.dates[0].at))}, ${clock(f.dates[0].at)}${f.dates[0].computer ? `, from ${f.dates[0].computer}` : ""}`);
+  const next = f.waits === "metered" ? "It waits for a connection that is not metered" : f.waits === "battery" ? "It waits for the plug" : f.next !== null ? `The next one ${at(f.next)}` : every(0);
+  if (f.problem) return said("asks", none ? "Nothing is safe there yet" : `It is behind. ${last}`, `${f.problem} ${f.next !== null ? `It tries again ${at(f.next)}.` : ""}`.trim());
+  if (none) return said("asleep", last, next);
+  const lost = [f.last.missed.length > 0 && `${files(f.last.missed.length)} could not be read`, f.last.online > 0 && `${files(f.last.online)} only in the cloud, not in it`, f.last.links > 0 && `${f.last.links.toLocaleString()} links not in it`, f.last.note].filter(Boolean).join(". ");
+  return said(f.last.missed.length > 0 || f.dates[0].broken ? "asks" : "happy", last, lost ? `${lost}. ${next}` : next);
 }
 
 /** What an estimate says about the time, in the words of somebody who waits. */

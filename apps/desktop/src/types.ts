@@ -44,8 +44,28 @@ export type Backup = {
   same_disk: boolean; free: number | null; wishes: BackupWishes; created: number; tried: number | null; done: number | null; problem: string;
   dates: BackupDate[]; next: number | null; job: Job | null; tidying: boolean;
 };
+/** A place far away. The secret that belongs to it is never told again. */
+export type FarPlace =
+  | { kind: "folder"; path: string }
+  | { kind: "s3"; endpoint: string; region: string; bucket: string; folder: string; key: string }
+  | { kind: "ssh"; host: string; user: string; port: number; folder: string; identity: string };
+/** `limit` is in megabits a second. `metered` and `battery`: whether it also comes by itself then. */
+export type FarWishes = BackupWishes & { metered: boolean; battery: boolean };
+export type FarDate = BackupDate & { older: number; broken: boolean; computer: string; sources: { name: string; path: string }[] };
+export type FarWork = {
+  what: "backup" | "restore" | "plan" | "check" | "learn"; phase: "looking" | "sending" | "listing" | "tidying" | "fetching" | "checking";
+  name: string; files: number; all: number; done: number; sent: number; speed: number; left: number | null; began: number; stopping: boolean;
+};
+/** A backup far away, sealed. `open`: for how many more seconds its password is not needed. */
+export type Far = {
+  id: number; name: string; where: string; place: FarPlace; sources: { name: string; path: string; here: boolean }[]; wishes: FarWishes;
+  created: number; tried: number | null; done: number | null; problem: string; vain: number; next: number | null; waits: "metered" | "battery" | null;
+  last: { missed: [string, string][]; sent: number; time: number; note: string; online: number; links: number };
+  dates: FarDate[]; stored: number; open: number | null; work: FarWork | null;
+  came: { what: FarWork["what"]; at: number; done?: unknown; problem?: string; stopped?: boolean } | null;
+};
 export type Seen = {
-  name: string; path: string; folder: boolean; files: number; size: number; modified: number; missing: boolean; text: string | null; old: string | null;
+  name: string; path: string; folder: boolean; files: number; size: number; modified: number; missing?: boolean; text?: string | null; old: string | null; link?: string | null;
 };
 export type Estimate = {
   id: number; state: "counting" | "measuring" | "done" | "stopped" | "failed"; reason: string; files: number; bytes: number; new_files: number;
@@ -127,6 +147,7 @@ export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
   | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
   | { event: "backup"; backup: Backup } | { event: "backup_gone"; id: number } | { event: "estimate"; estimate: Estimate }
+  | { event: "offsite"; backup?: Far; gone?: number }
   | { event: "sync"; sync: Sync } | { event: "page"; page: Phone }
   | { event: "clips" } | { event: "hidden" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.

@@ -6,7 +6,8 @@ import { ask, firstPage, hear, system } from "./bridge";
 import { Checks } from "./Check";
 import { Clipboard } from "./Clipboard";
 import { Detail } from "./Detail";
-import { backupSays, isAtWork, needsYou, shareSays } from "./format";
+import { FarPage } from "./Far";
+import { backupSays, farSays, isAtWork, needsYou, shareSays } from "./format";
 import { Frog } from "./Frog";
 import { NewBackup } from "./NewBackup";
 import { NewCopy, type Wish } from "./NewCopy";
@@ -15,10 +16,10 @@ import { PhonePage } from "./Phone";
 import { SyncPage } from "./Sync";
 import { type Tool, Tools } from "./Tools";
 import { Transfers } from "./Transfers";
-import type { Backup, Check, Job, Phone, Settings as Wishes, Sync, Who } from "./types";
+import type { Backup, Check, Far, Job, Phone, Settings as Wishes, Sync, Who } from "./types";
 
 type Name = "transfers" | "backups" | "sync" | "phone" | "check" | "clipboard" | "tools" | "settings";
-export type Page = { name: Name } | { name: "job" | "backup"; id: number };
+export type Page = { name: Name } | { name: "job" | "backup" | "far"; id: number };
 const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["backups", "Backups", History], ["sync", "Sync", MonitorSmartphone], ["phone", "Phone", Smartphone], ["check", "Check", ShieldCheck], ["clipboard", "Clipboard", ClipboardList], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
 /** Runs something the user asked for, and says so if it does not work. */
 export type Try = (work: () => Promise<unknown>) => Promise<boolean>;
@@ -27,6 +28,8 @@ export function App() {
   const [jobs, setJobs] = useState<Map<number, Job> | null>(null);
   const [checks, setChecks] = useState<Map<number, Check>>(new Map());
   const [backups, setBackups] = useState<Map<number, Backup>>(new Map());
+  /** The backups far away. */
+  const [fars, setFars] = useState<Map<number, Far>>(new Map());
   const [sync, setSync] = useState<Sync | null>(null);
   const [phone, setPhone] = useState<Phone | null>(null);
   /** The folders of a backup that somebody is about to make. */
@@ -61,13 +64,14 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
-      const [all, saved, seen, who, wishes, here, others, page] = await Promise.all([ask<Job[]>("jobs"), ask<Backup[]>("backups"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system(), ask<Sync>("sync_view"), ask<Phone>("page_view")]);
+      const [all, saved, seen, who, wishes, here, others, page, away] = await Promise.all([ask<Job[]>("jobs"), ask<Backup[]>("backups"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system(), ask<Sync>("sync_view"), ask<Phone>("page_view"), ask<Far[]>("offsite")]);
       setJobs(new Map(all.map((j) => [j.id, j])));
       setBackups(new Map(saved.map((b) => [b.id, b])));
       setChecks(new Map(seen.map((c) => [c.id, c])));
       setWho(who);
       setSync(others);
       setPhone(page);
+      setFars(new Map(away.map((f) => [f.id, f])));
       setSettings(wishes);
       setKeysWrong(here.keys_wrong);
       setAway(null);
@@ -89,6 +93,7 @@ export function App() {
       else if (e.event === "gone") setJobs((all) => new Map([...(all ?? [])].filter(([id]) => id !== e.id)));
       else if (e.event === "backup") setBackups((all) => new Map(all).set(e.backup.id, e.backup));
       else if (e.event === "backup_gone") setBackups((all) => new Map([...all].filter(([id]) => id !== e.id)));
+      else if (e.event === "offsite") setFars((all) => { const next = new Map(all); if (e.backup) next.set(e.backup.id, e.backup); else next.delete(e.gone!); return next; });
       else if (e.event === "sync") setSync(e.sync);
       else if (e.event === "page") setPhone(e.page);
       else if (e.event === "check") setChecks((all) => new Map(all).set(e.check.id, e.check));
@@ -127,12 +132,14 @@ export function App() {
   const backup = page.name === "backup" ? backups.get(page.id) : undefined;
   const jobOf = (b: Backup) => (b.job && jobs?.get(b.job.id)) ?? b.job;
   const waits = copies.filter((j) => j.state === "waiting_answer").length;
-  const troubles = shelf.filter((b) => backupSays(b, jobOf(b)).mood === "asks").length;
+  const farther = [...fars.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+  const far = page.name === "far" ? fars.get(page.id) : undefined;
+  const troubles = shelf.filter((b) => backupSays(b, jobOf(b)).mood === "asks").length + farther.filter((f) => farSays(f).mood === "asks").length;
   const others = sync?.on ? sync.offers.length + sync.clips.length + sync.parcels.filter((p) => p.stage === "asked" && !p.out).length + sync.shares.filter((s) => s.state === "ready" || shareSays(s).mood === "asks").length : 0;
   const travels = (sync?.shares.some((s) => s.down + s.up > 0) || sync?.parcels.some((p) => p.stage === "going" && p.speed > 0)) ?? false;
-  const mood = all.some(needsYou) ? "asks" : travels || all.some((j) => isAtWork(j.state)) ? "awake" : "asleep";
+  const mood = all.some(needsYou) ? "asks" : travels || farther.some((f) => f.work) || all.some((j) => isAtWork(j.state)) ? "awake" : "asleep";
   const go = (name: Name) => () => setPage({ name });
-  const here = page.name === "backup" ? "backups" : page.name === "job" ? (job?.work === "backup" ? "backups" : "transfers") : page.name;
+  const here = page.name === "backup" || page.name === "far" ? "backups" : page.name === "job" ? (job?.work === "backup" ? "backups" : "transfers") : page.name;
   shelves.current = (here === "backups" || fresh !== null) && wish === null;
   return (
     <div className="app">
@@ -161,8 +168,10 @@ export function App() {
           </div>
         ) : !jobs || !settings ? null : page.name === "settings" ? (
           <Settings settings={settings} keysWrong={keysWrong} attempt={attempt} />
-        ) : page.name === "backups" || (page.name === "backup" && !backup) ? (
-          <Backups backups={shelf} jobs={jobs} attempt={attempt} open={(id) => setPage({ name: "backup", id })} fresh={() => setFresh([])} />
+        ) : page.name === "backups" || (page.name === "backup" && !backup) || (page.name === "far" && !far) ? (
+          <Backups backups={shelf} fars={farther} jobs={jobs} attempt={attempt} open={(id) => setPage({ name: "backup", id })} openFar={(id) => setPage({ name: "far", id })} fresh={() => setFresh([])} />
+        ) : far ? (
+          <FarPage key={`far ${far.id}`} far={far} attempt={attempt} back={go("backups")} />
         ) : backup ? (
           <BackupPage key={backup.id} backup={backup} job={jobOf(backup)} checks={[...checks.values()]} attempt={attempt} back={go("backups")} details={(id) => setPage({ name: "job", id })} />
         ) : page.name === "sync" ? (
@@ -184,7 +193,7 @@ export function App() {
       {wish && settings && (
         <NewCopy wish={wish} jobs={copies} usual={settings.options} change={setWish} attempt={attempt} close={() => setWish(null)} started={() => { setWish(null); setPage({ name: "transfers" }); }} />
       )}
-      {fresh && <NewBackup sources={fresh} change={setFresh} attempt={attempt} close={() => setFresh(null)} started={(id) => { setFresh(null); setPage({ name: "backup", id }); }} />}
+      {fresh && <NewBackup sources={fresh} change={setFresh} attempt={attempt} close={() => setFresh(null)} started={(id) => { setFresh(null); setPage({ name: "backup", id }); }} far={(id) => { setFresh(null); setPage({ name: "far", id }); }} />}
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />

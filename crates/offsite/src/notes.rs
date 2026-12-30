@@ -31,12 +31,16 @@ pub struct Wishes {
     pub limit: u32,
     /// Also files that first have to be downloaded from a cloud.
     pub online: bool,
+    /// Whether it also comes by itself where what goes over the line costs something, and without the plug.
+    pub metered: bool,
+    pub battery: bool,
 }
 
 impl Default for Wishes {
     fn default() -> Self {
         let keep = Keep { latest: 3, hours: Some(0), ..Keep::default() };
-        Wishes { every: 24 * 60, keep, leave_out: engine::leave::usual(), limit: 0, online: false }
+        let leave_out = engine::leave::usual();
+        Wishes { every: 24 * 60, keep, leave_out, limit: 0, online: false, metered: false, battery: true }
     }
 }
 
