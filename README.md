@@ -2,16 +2,16 @@
 
 <a href="https://zaimzamzuri.my/kaeru/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-dark.svg"><img src=".github/readme/hero-light.svg" width="860" alt="Pull the plug. Your copy goes on. A frog carries 100 GB over a pond. The drive is pulled out, the frog waits, and goes on at 50 percent. Without Kaeru the copy begins again."></picture></a>
 
-**Kaeru copies, backs up and syncs your files. After a crash, a pulled drive or a full disk<br>it goes on where it was.** Free, without an account, on your own computers.
+**A time machine for your files, and a safe place when malware comes.<br>Copies go on after a crash, a pulled drive or a full disk.** Free, without an account, on your own computers.
 
-**[Website, with things to try](https://zaimzamzuri.my/kaeru/)** · **[Download](#download)** · [Backups](#go-back-to-yesterday) · [Sync](#one-pond-for-everything-that-is-yours) · [Phone](#your-folders-on-your-phone-without-an-app) · [Vault](#a-lock-that-hides-even-the-names) · [AI agents](#your-ai-agent-asks-you-say-yes) · [Command line](#the-command-line)
+**[Website, with things to try](https://zaimzamzuri.my/kaeru/)** · **[Download](#download)** · [Time machine](#a-time-machine-for-your-files) · [Malware](#a-safe-place-when-malware-comes) · [Sync](#one-pond-for-everything-that-is-yours) · [Phone](#your-folders-on-your-phone-without-an-app) · [Vault](#a-lock-that-hides-even-the-names) · [AI agents](#your-ai-agent-asks-you-say-yes) · [Command line](#the-command-line)
 
 <a href="https://github.com/zaimzamzuri/kaeru/releases/latest"><img src="https://raw.githubusercontent.com/zaimzamzuri/zaimzamzuri/badges/kaeru.svg" alt="The newest version"></a> [![CI](https://github.com/zaimzamzuri/kaeru/actions/workflows/ci.yml/badge.svg)](https://github.com/zaimzamzuri/kaeru/actions/workflows/ci.yml)
 
 </div>
 
 <!-- why: made by readme-art/usp/readme.py -->
-<p align="center"><a href="https://zaimzamzuri.my/kaeru/#plug"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-1-dark.svg"><img src=".github/readme/why-1-light.svg" width="268" alt="Pull the plug. It goes on. After a crash, a pulled drive or a full disk, a copy goes on where it was."></picture></a> <a href="https://zaimzamzuri.my/kaeru/#days"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-2-dark.svg"><img src=".github/readme/why-2-light.svg" width="268" alt="It says how many days. GB and time before a backup starts, measured on your own drive and line."></picture></a> <a href="https://zaimzamzuri.my/kaeru/#pond"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-3-dark.svg"><img src=".github/readme/why-3-light.svg" width="268" alt="One pond, all your devices. Windows, Mac, Linux and your phone talk straight to each other. No account."></picture></a></p>
+<p align="center"><a href="https://zaimzamzuri.my/kaeru/#plug"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-1-dark.svg"><img src=".github/readme/why-1-light.svg" width="268" alt="Pull the plug. It goes on. After a crash, a pulled drive or a full disk, a copy goes on where it was."></picture></a> <a href="https://zaimzamzuri.my/kaeru/#dates"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-2-dark.svg"><img src=".github/readme/why-2-light.svg" width="268" alt="A time machine for your files. Jump to any day, and bring back one file or everything."></picture></a> <a href="https://zaimzamzuri.my/kaeru/#malware"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-3-dark.svg"><img src=".github/readme/why-3-light.svg" width="268" alt="A safe place when malware comes. A sealed copy far away. What was scrambled comes back whole."></picture></a></p>
 <!-- /why -->
 
 > **Portable or installed.** Unpack one folder and carry it on a USB drive, or take the installer. Neither needs an administrator. Everything that starts by itself or talks to the network is off until you turn it on.
@@ -64,13 +64,13 @@ Every few seconds Kaeru makes sure that the data is really on the disk, and only
 
 <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-03-dark.svg"><img src=".github/readme/band-03-light.svg" width="860" alt=""></picture>
 
-## Go back to yesterday
+## A time machine for your files
 
 <picture><source media="(prefers-color-scheme: dark)" srcset=".github/img/dates-dark.webp"><img src=".github/img/dates-light.webp" alt="A backup in Kaeru: fifteen dates as lily pads, the frog sits on Tuesday, and below are the files of that day."></picture>
 
 <p align="center"><sub>Every backup is a pad on the pond. Jump to one, and its files are there.</sub></p>
 
-**Every date is an ordinary folder.** It opens on any computer, also without Kaeru, and what did not change takes no room.
+**Every date is an ordinary folder.** It opens on any computer, also without Kaeru, and what did not change takes no room. Bring back one file or everything, beside what you have now or in its old place.
 
 **And before it starts, you know how many days it takes.** Kaeru counts the files, measures your drive or your line, and tells you: 500 GB over a line of 10 Mbit/s are 4 days and 15 hours. Switch the computer off when you like, it goes on where it was.
 
@@ -81,6 +81,22 @@ Every few seconds Kaeru makes sure that the data is really on the disk, and only
 <br>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-04-dark.svg"><img src=".github/readme/band-04-light.svg" width="860" alt=""></picture>
+
+## A safe place when malware comes
+
+<a href="https://zaimzamzuri.my/kaeru/#malware"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/img/malware-dark.webp"><img src=".github/img/malware-light.webp" alt="Malware has scrambled the PC and the backup drive that was plugged in. The sealed copy far away is whole."></picture></a>
+
+<p align="center"><sub>Press it, and let the malware in yourself.</sub></p>
+
+- **Out of its sight.** S3 storage and a server have no drive letter, and your PC cannot open the sealed copy without your password.
+- **The day before it came is still there.** Scrambled files that were backed up are only a new date.
+- **One drive in the drawer,** one sealed copy far away: that is the surest pair.
+
+Kaeru is no virus scanner. It does not stop malware, it brings your files back.
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-05-dark.svg"><img src=".github/readme/band-05-light.svg" width="860" alt=""></picture>
 
 ## One pond for everything that is yours
 
@@ -97,7 +113,7 @@ Windows, Mac and Linux keep the same folders, straight from one computer to the 
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-05-dark.svg"><img src=".github/readme/band-05-light.svg" width="860" alt=""></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-06-dark.svg"><img src=".github/readme/band-06-light.svg" width="860" alt=""></picture>
 
 ## Your folders on your phone, without an app
 
@@ -107,7 +123,7 @@ Point the camera at a picture, and the browser of the phone opens your folders. 
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-06-dark.svg"><img src=".github/readme/band-06-light.svg" width="860" alt=""></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-07-dark.svg"><img src=".github/readme/band-07-light.svg" width="860" alt=""></picture>
 
 ## A lock that hides even the names
 
@@ -125,7 +141,7 @@ It has the format of [Cryptomator](https://cryptomator.org), so its free apps op
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-07-dark.svg"><img src=".github/readme/band-07-light.svg" width="860" alt=""></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-08-dark.svg"><img src=".github/readme/band-08-light.svg" width="860" alt=""></picture>
 
 ## Your AI agent asks. You say yes.
 
@@ -141,7 +157,7 @@ Agents that speak [MCP](https://modelcontextprotocol.io) can look around in the 
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-08-dark.svg"><img src=".github/readme/band-08-light.svg" width="860" alt=""></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-09-dark.svg"><img src=".github/readme/band-09-light.svg" width="860" alt=""></picture>
 
 ## The command line
 
@@ -229,9 +245,9 @@ It keeps folders the same, sends files, and has the page for phones, sealed back
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-09-dark.svg"><img src=".github/readme/band-09-light.svg" width="860" alt=""></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-10-dark.svg"><img src=".github/readme/band-10-light.svg" width="860" alt=""></picture>
 
-## Everything it does: 78 things
+## Everything it does: 80 things
 
 <details open>
 <summary><b>Copies that go on</b> · 14</summary>
@@ -254,13 +270,14 @@ It keeps folders the same, sends files, and has the page for phones, sealed back
 </details>
 
 <details>
-<summary><b>Backups you can open like a folder</b> · 10</summary>
+<summary><b>A time machine for your files</b> · 11</summary>
 
 - **Every date is an ordinary folder.** Open it in Explorer on any computer, also without Kaeru.
 - **Every version is kept.** Hourly, daily or by hand. You choose how many hours, days, weeks and months stay.
 - **What did not change takes no room.** A hundred dates of the same photos take the room of one.
 - **How many GB and how long, before it starts.** Kaeru counts the files, measures your drive and tells you.
 - **Jump from date to date.** Look into any of them, find a file, and bring back one or everything.
+- **Back to the day before malware came.** Scrambled files are only a new date. The ones before it stay.
 - **Beside or where it was.** A file comes back into a new folder, or into its old place after you saw what would be replaced.
 - **Pin a date.** It stays, whatever the rules say.
 - **Checks itself.** A check reads a date and compares every file with its sum. What is damaged is copied again.
@@ -270,10 +287,11 @@ It keeps folders the same, sends files, and has the page for phones, sealed back
 </details>
 
 <details>
-<summary><b>A sealed copy far away</b> · 9</summary>
+<summary><b>A sealed copy far away</b> · 10</summary>
 
 - **S3 storage, a server with SSH, or another disk.** You choose the place, and it stays yours.
 - **Locked before it leaves.** With the open format age. Nobody at that place can read it.
+- **A safe place when malware comes.** S3 storage and a server have no drive letter, and Kaeru notices when something in the backup was changed.
 - **How many days it takes.** Kaeru measures your line and says it before you start.
 - **Nothing is sent twice.** Large files are cut where their content says so, and only new parts go.
 - **Waits on a metered connection.** And on battery, if you like.
@@ -373,7 +391,7 @@ It keeps folders the same, sends files, and has the page for phones, sealed back
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-10-dark.svg"><img src=".github/readme/band-10-light.svg" width="860" alt=""></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/band-11-dark.svg"><img src=".github/readme/band-11-light.svg" width="860" alt=""></picture>
 
 ## Questions
 
@@ -423,6 +441,13 @@ Yes, take the portable ZIP. Its settings, history and saved copies travel in its
 <summary><b>Can I open my backups without Kaeru?</b></summary>
 
 Yes. Every date on a drive is an ordinary folder with ordinary files. A sealed backup far away uses the open format age, and a guide with a small program lies beside it.
+
+</details>
+
+<details>
+<summary><b>Is my backup safe when malware comes?</b></summary>
+
+Malware scrambles what it finds. A sealed backup in S3 storage or on a server has no drive letter, and Kaeru notices when something in it was changed. Scrambled files that were backed up are only a new date: the dates before it stay, as long as your rules say. Malware that was made for exactly this could still delete there what your computer may delete, so keep one drive unplugged as well. Kaeru does not stop malware. It brings your files back afterwards.
 
 </details>
 

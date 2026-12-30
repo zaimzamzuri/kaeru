@@ -16,12 +16,13 @@
 - **Paste with Kaeru.** An entry in Explorer's menu, if you want it.
 - **A history.** What was copied, when, how fast, and what could not be copied and why.
 
-## Backups you can open like a folder
+## A time machine for your files
 - **Every date is an ordinary folder.** Open it in Explorer on any computer, also without Kaeru.
 - **Every version is kept.** Hourly, daily or by hand. You choose how many hours, days, weeks and months stay.
 - **What did not change takes no room.** A hundred dates of the same photos take the room of one.
 - **How many GB and how long, before it starts.** Kaeru counts the files, measures your drive and tells you.
 - **Jump from date to date.** Look into any of them, find a file, and bring back one or everything.
+- **Back to the day before malware came.** Scrambled files are only a new date. The ones before it stay.
 - **Beside or where it was.** A file comes back into a new folder, or into its old place after you saw what would be replaced.
 - **Pin a date.** It stays, whatever the rules say.
 - **Checks itself.** A check reads a date and compares every file with its sum. What is damaged is copied again.
@@ -31,6 +32,7 @@
 ## A sealed copy far away
 - **S3 storage, a server with SSH, or another disk.** You choose the place, and it stays yours.
 - **Locked before it leaves.** With the open format age. Nobody at that place can read it.
+- **A safe place when malware comes.** S3 storage and a server have no drive letter, and Kaeru notices when something in the backup was changed.
 - **How many days it takes.** Kaeru measures your line and says it before you start.
 - **Nothing is sent twice.** Large files are cut where their content says so, and only new parts go.
 - **Waits on a metered connection.** And on battery, if you like.
