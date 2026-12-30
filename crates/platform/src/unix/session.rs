@@ -20,6 +20,16 @@ pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute())
 }
 
+/// Only Windows has a Kaeru that carries its notes with it.
+pub fn portable() -> Option<PathBuf> {
+    None
+}
+
+/// Another name for each computer. Only a portable Kaeru asks for it.
+pub fn this_computer() -> String {
+    String::new()
+}
+
 /// Only this user may look into the folder.
 pub fn only_mine(folder: &Path) -> io::Result<()> {
     std::fs::set_permissions(folder, PermissionsExt::from_mode(0o700))

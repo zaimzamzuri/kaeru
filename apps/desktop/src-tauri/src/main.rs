@@ -87,16 +87,15 @@ fn start_command(program: &Path) -> String {
 
 #[tauri::command]
 fn system(app: AppHandle, home: State<'_, Home>, quick: State<'_, Arc<Quick>>) -> Result<Value, String> {
-    let ours = start_command(&this_program()?);
+    let program = this_program()?;
     // What most people want in a backup.
     let of = app.path();
     let folders = [of.document_dir(), of.desktop_dir(), of.picture_dir(), of.video_dir(), of.download_dir()];
     let folders: Vec<PathBuf> = folders.into_iter().flatten().filter(|f| f.is_dir()).collect();
     Ok(json!({
-        "autostart": platform::autostarts(platform::RUN, NAME).is_some_and(|c| c == ours),
-        "menu": platform::has_menu(platform::CLASSES, platform::FOLDERS, PASTE)
-            && platform::has_menu(platform::CLASSES, platform::FILES, CHECK)
-            && platform::has_menu(platform::CLASSES, THINGS, WHO),
+        "autostart": platform::autostarts(platform::RUN, NAME).is_some_and(|c| c == start_command(&program)),
+        "menu": menu_programs().iter().all(|p| p.as_ref() == Some(&program)),
+        "portable": home.is_portable(),
         "version": engine::VERSION,
         "data": home.data,
         "keys_wrong": quick.wrong(),
@@ -116,6 +115,12 @@ fn menus(program: Option<&Path>) -> std::io::Result<()> {
     platform::menu(platform::CLASSES, platform::FOLDERS, PASTE, entry("Paste with Kaeru", "--paste"))?;
     platform::menu(platform::CLASSES, platform::FILES, CHECK, entry("Check with Kaeru", "--check"))?;
     platform::menu(platform::CLASSES, THINGS, WHO, entry("See who uses it (Kaeru)", "--who"))
+}
+
+/// The Kaeru that each of our entries starts.
+fn menu_programs() -> [Option<PathBuf>; 3] {
+    [(platform::FOLDERS, PASTE), (platform::FILES, CHECK), (THINGS, WHO)]
+        .map(|(things, id)| platform::menu_program(platform::CLASSES, things, id))
 }
 
 /// The page that somebody wanted to see before there was a window to say so.
@@ -193,6 +198,7 @@ struct Wishes {
     check: Option<PathBuf>,
     who: Option<PathBuf>,
     clean_up: bool,
+    quit: bool,
 }
 
 impl Wishes {
@@ -207,6 +213,7 @@ impl Wishes {
             match word.as_str() {
                 "--background" => out.background = true,
                 "--clean-up" => out.clean_up = true,
+                "--quit" => out.quit = true,
                 "--paste" => {
                     out.paste = Some(whole(args.next().ok_or("After --paste comes a folder.")?));
                 }
@@ -214,7 +221,7 @@ impl Wishes {
                 "--who" => out.who = Some(whole(args.next().ok_or("After --who comes a file or a folder.")?)),
                 other => {
                     return Err(format!(
-                        "Kaeru does not know {other}. There are --background, --paste FOLDER, --check FILE, --who FILE and --clean-up."
+                        "Kaeru does not know {other}. There are --background, --paste FOLDER, --check FILE, --who FILE, --clean-up and --quit."
                     ));
                 }
             }
@@ -291,6 +298,10 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                             }
                             shell::bring(&app);
                         }
+                        Some("leave") => {
+                            shell.ending.store(true, Ordering::SeqCst);
+                            app.exit(0);
+                        }
                         Some("settings") => {
                             shell.settings(&app, &event["settings"]);
                             quick.follow(&app, &event["settings"]);
@@ -331,10 +342,17 @@ async fn hand_over(home: &Home, wishes: &Wishes) -> Result<(), String> {
 
 /// For whoever removes Kaeru: takes back what it has put into Windows.
 fn clean_up() -> Result<(), String> {
-    // A Kaeru with notes of its own, as for a trial, leaves the entries of the usual one alone.
+    // A Kaeru with notes of its own, as for a trial, leaves the entries of the usual one alone. So does every other one: only
+    // its own entries go, and those that lead nowhere any more.
     if std::env::var_os("KAERU_DATA").is_none_or(|d| d.is_empty()) {
-        platform::autostart(platform::RUN, NAME, None).map_err(|e| e.to_string())?;
-        menus(None).map_err(|e| e.to_string())?;
+        let this = this_program()?;
+        let ours = |p: PathBuf| p == this || !p.exists();
+        if platform::autostarts(platform::RUN, NAME).and_then(|c| platform::program_in(&c)).is_some_and(ours) {
+            platform::autostart(platform::RUN, NAME, None).map_err(|e| e.to_string())?;
+        }
+        if menu_programs().into_iter().flatten().any(ours) {
+            menus(None).map_err(|e| e.to_string())?;
+        }
     }
     // Folders that it has hidden would be hard to find without it.
     let home = Home::usual().map_err(|e| e.to_string())?;
@@ -350,13 +368,75 @@ fn clean_up() -> Result<(), String> {
     if left.is_empty() { Ok(()) } else { Err(format!("These folders are still hidden:\n{}", left.join("\n"))) }
 }
 
+/// For whoever brings a newer Kaeru or removes this one: the window and the service end, and every job notes how far it is.
+fn quit() -> Result<(), String> {
+    let home = Home::usual().map_err(|e| e.to_string())?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let began = std::time::Instant::now();
+    loop {
+        let runs = runtime.block_on(async {
+            let Ok((client, _events)) = Client::connect(&home).await else { return false };
+            let _ =
+                tokio::time::timeout(Duration::from_secs(20), client.call("quit", json!({ "everybody": true }))).await;
+            true
+        });
+        // Whoever has this name is the window. It goes back when this program ends.
+        if !runs && platform::first_one(&format!("{}-window", home.door)) {
+            return Ok(());
+        }
+        if began.elapsed() > Duration::from_secs(30) {
+            return Err("Kaeru is still open. Close it at the frog beside the clock.".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// A portable Kaeru writes beside itself, and Windows does not allow that everywhere.
+fn may_write(home: &Home) -> Result<(), String> {
+    std::fs::create_dir_all(&home.own).and_then(|()| {
+        let probe = home.own.join(format!("probe-{}", std::process::id()));
+        std::fs::write(&probe, [])?;
+        std::fs::remove_file(&probe)
+    })
+    .map_err(|e| {
+        let at = home.data.display();
+        if home.is_portable() {
+            format!(
+                "Kaeru may not write into its own folder:\n{at}\n\nWindows protects some places, such as Documents and the desktop. Put the folder of Kaeru somewhere else, or allow Kaeru.exe and kaeru-service.exe in Windows Security under \"Controlled folder access\".\n\n{e}"
+            )
+        } else {
+            format!("{at}: {e}")
+        }
+    })
+}
+
+/// Windows 11 has it, and nearly every Windows 10. Without it there would be no window and no word about why.
+fn has_web_view() -> bool {
+    if tauri::webview_version().is_ok() {
+        return true;
+    }
+    let text = "The window of Kaeru needs WebView2 from Microsoft, and this Windows does not have it.\n\nOpen the page where Microsoft offers it?";
+    let asked = rfd::MessageDialog::new().set_title(NAME).set_description(text).set_buttons(rfd::MessageButtons::YesNo);
+    if asked.show() == rfd::MessageDialogResult::Yes {
+        let page = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/";
+        let _ = std::process::Command::new("explorer.exe").arg(page).spawn();
+    }
+    false
+}
+
 fn start() -> Result<i32, String> {
     let wishes = Wishes::read(std::env::args().skip(1))?;
     if wishes.clean_up {
         return clean_up().map(|()| 0);
     }
+    if wishes.quit {
+        return quit().map(|()| 0);
+    }
     let home = Home::usual().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&home.data).map_err(|e| format!("{}: {e}", home.data.display()))?;
+    may_write(&home)?;
+    if !has_web_view() {
+        return Ok(1);
+    }
     #[cfg(not(debug_assertions))]
     let _ = platform::errors_to(&home.data.join("window.log"));
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -368,7 +448,7 @@ fn start() -> Result<i32, String> {
         return runtime.block_on(hand_over(&home, &wishes)).map(|()| 0);
     }
     tauri::async_runtime::set(runtime.handle().clone());
-    let (link, shell) = (Arc::new(Link::default()), Arc::new(Shell::new(&home.data)));
+    let (link, shell) = (Arc::new(Link::default()), Arc::new(Shell::new(&home.own)));
     let app = tauri::Builder::default()
         .manage(link.clone())
         .manage(shell.clone())
@@ -459,6 +539,7 @@ mod tests {
         assert_eq!(read(&["--check", r"E:\a b.gguf"]).unwrap().check, Some(PathBuf::from(r"E:\a b.gguf")));
         assert_eq!(read(&["--who", "E:\""]).unwrap(), Wishes { who: Some(r"E:\".into()), ..Wishes::default() });
         assert_eq!(read(&["--who", r"E:\a"]).unwrap().page(), Some("tools"));
+        assert!(read(&["--quit"]).unwrap().quit);
         assert!(read(&["--paste"]).is_err() && read(&["--check"]).is_err() && read(&["--fly"]).is_err());
         assert_eq!(start_command(Path::new(r"C:\a b\Kaeru.exe")), r#""C:\a b\Kaeru.exe" --background"#);
     }

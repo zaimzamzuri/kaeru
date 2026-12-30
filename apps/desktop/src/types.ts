@@ -45,7 +45,7 @@ export type Disk = {
   number: number; name: string; bus: string; size: number; spins: boolean | null; health: "unknown" | "healthy" | "warning" | "failing"; why: string[];
   celsius: number | null; used: number | null; hours: number | null; written: number | null; sudden: number | null; errors: { count: number; last: number; what: string } | null;
 };
-export type System = { autostart: boolean; menu: boolean; version: string; data: string; keys_wrong: string | null; folders: string[] };
+export type System = { autostart: boolean; menu: boolean; portable: boolean; version: string; data: string; keys_wrong: string | null; folders: string[] };
 /** How many of the newest dates of each kind stay. Null: all of them. */
 export type Keep = { latest: number; hours: number | null; days: number | null; weeks: number | null; months: number | null };
 export type BackupWishes = { every: number; keep: Keep; leave_out: string[]; limit: number; online: boolean };

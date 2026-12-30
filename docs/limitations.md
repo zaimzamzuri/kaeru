@@ -78,6 +78,11 @@
 - **Older vaults of Cryptomator** (before format 8, or with the older cipher) are not opened. Its own app brings them up to date.
 - **Notepad and some other programs do not hold a file that they show.** Then a vault locks although the text is still in their window. Saving there afterwards does not reach the vault.
 - **On a Mac and on Linux nobody says when the screen is locked,** so a vault locks there only by hand, after a while, and when Kaeru ends. Which program has a copy open is not seen there either.
+- **A portable Kaeru has to end before its drive is unplugged:** a right click on the frog, *Quit*. The copy in progress notes how far it is. If it was unplugged anyway, it goes on from its last safe point.
+- **Not everything travels with the portable folder.** The clipboard history, passwords for offsite backups, and connections to phones and other computers are sealed for one Windows account on one computer. Elsewhere they have to be made again, and an offsite backup is opened with its password.
+- **A portable Kaeru leaves nothing in Windows,** unless you switch on *Start with Windows* or *Kaeru in Explorer's menu*. Switch them off again before you take the folder away.
+- **Between two computers a portable Kaeru was tried by moving its folder** and by giving it a computer that it did not know, and not with a USB drive in a second computer.
+- **The programs are not signed.** Windows says at the first start that it does not know who made them. Compare the SHA-256 sums.
 - **Do not open a vault on two computers at once and change the same file.** Sync keeps both versions, but the second one has a name that no vault can have. Kaeru says that there is something it cannot read, and shows the folder.
 - **Links and junctions are left out** and named, because following them could go in circles.
 - **Files with holes and compressed files** become ordinary ones and can take more room.

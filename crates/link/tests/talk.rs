@@ -7,7 +7,14 @@ use tokio::sync::broadcast;
 /// The folder goes when the test is over.
 fn home(name: &str) -> (Home, tempfile::TempDir) {
     let (user, dir) = (platform::user().unwrap(), tempfile::tempdir().unwrap());
-    (Home { data: dir.path().into(), door: format!("kaeru-test-{user}-{}-{name}", std::process::id()) }, dir)
+    (
+        Home {
+            data: dir.path().into(),
+            own: dir.path().into(),
+            door: format!("kaeru-test-{user}-{}-{name}", std::process::id()),
+        },
+        dir,
+    )
 }
 
 /// The bare door, without anybody who knows what to say.

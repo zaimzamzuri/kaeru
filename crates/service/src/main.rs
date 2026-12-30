@@ -25,7 +25,7 @@ fn main() {
         Ok(home) => home,
         Err(e) => return eprintln!("{e}"),
     };
-    let _ = std::fs::create_dir_all(&home.data);
+    let _ = std::fs::create_dir_all(&home.own);
     let _ = platform::only_mine(&home.data);
     let stays = std::env::args().nth(1).is_some_and(|word| word == "stay");
     if !stays {
@@ -57,10 +57,10 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
             }
         };
         let (events, _) = broadcast::channel::<Arc<str>>(1024);
-        let jobs = Jobs::open(&home.data, events.clone())?;
+        let jobs = Jobs::open(&home.data, &home.own, events.clone())?;
         // Without it everything else goes on, and whoever asks for it hears why it is not there.
         let listen: Option<SocketAddr> = std::env::var("KAERU_LISTEN").ok().and_then(|at| at.parse().ok());
-        let setup = sync::Setup { data: home.data.clone(), listen, computer: platform::computer(), clipboard: board::board(&jobs) };
+        let setup = sync::Setup { data: home.own.clone(), listen, computer: platform::computer(), clipboard: board::board(&jobs) };
         let hub = Arc::new(sync::Hub::open(setup).inspect_err(|e| eprintln!("{e}")));
         if let Ok(hub) = &*hub {
             pass_on(hub.listen(), events.clone());
@@ -68,7 +68,7 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
         // The page for phones. Its files are copied and its backups are read by the same jobs as everything else.
         let asks = jobs.clone();
         let setup = portal::Setup {
-            data: home.data.clone(),
+            data: home.own.clone(),
             listen: std::env::var("KAERU_PAGE_LISTEN").ok().and_then(|at| at.parse().ok()).or(listen.map(|at| SocketAddr::new(at.ip(), 0))),
             computer: platform::computer(),
             ask: Arc::new(move |what, args| asks.call(what, args)),
@@ -80,7 +80,7 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
             pass_on(page.listen(), events.clone());
         }
         // Backups somewhere else.
-        let far = offsite::Hub::open(offsite::Setup::usual(home.data.clone()));
+        let far = offsite::Hub::open(offsite::Setup::usual(home.own.clone()));
         let far = Arc::new(far.inspect_err(|e| eprintln!("{e}")));
         if let Ok(far) = &*far {
             pass_on(far.listen(), events.clone());
@@ -103,7 +103,7 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
         // Programs with an AI in them. What they may ask for is decided there.
         let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("bin"))).unwrap_or_default();
         let setup = agents::Setup {
-            data: home.data.clone(),
+            data: home.own.clone(),
             ask: all.clone(),
             copies: cfg!(windows),
             program: beside.join(if cfg!(windows) { "kaeru.exe" } else { "kaeru" }),
@@ -123,8 +123,13 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
             let asked = agents.as_ref().as_ref().is_ok_and(agents::Hub::is_on);
             jobs.has_timetable() || in_step || far || open || asked || page.as_ref().as_ref().is_ok_and(portal::Hub::is_on)
         };
+        let leave = events.clone();
         let call = move |what: &str, args: &Value| match what {
             "quit" => {
+                // The window would only start another one.
+                if args["everybody"] == true {
+                    let _ = leave.send(r#"{"event":"leave"}"#.into());
+                }
                 // Every job notes how far it is. Then the answer is written, and then nobody is here any more.
                 asks.close();
                 ends.notify_one();

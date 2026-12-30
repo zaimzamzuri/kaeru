@@ -12,8 +12,8 @@ pub struct Jobs(Arc<engine::Engine>);
 #[cfg(windows)]
 impl Jobs {
     /// Whatever happens is told to everybody who listens.
-    pub fn open(data: &Path, tell: Sender<Arc<str>>) -> Result<Jobs, String> {
-        let engine = engine::Engine::open(data)?;
+    pub fn open(data: &Path, own: &Path, tell: Sender<Arc<str>>) -> Result<Jobs, String> {
+        let engine = engine::Engine::open_on(data, own)?;
         let heard = engine.listen();
         std::thread::spawn(move || {
             for event in heard {
@@ -54,7 +54,7 @@ pub struct Jobs(Arc<Path>);
 
 #[cfg(not(windows))]
 impl Jobs {
-    pub fn open(data: &Path, _: Sender<Arc<str>>) -> Result<Jobs, String> {
+    pub fn open(data: &Path, _: &Path, _: Sender<Arc<str>>) -> Result<Jobs, String> {
         Ok(Jobs(data.into()))
     }
     pub fn call(&self, what: &str, _: &Value) -> Result<Value, String> {

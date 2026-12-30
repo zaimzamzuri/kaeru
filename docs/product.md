@@ -19,6 +19,7 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | A vault with a real lock, in the format of Cryptomator | **done** ([decision 15](decisions/0015-a-vault.md)); without a virtual drive |
 | Saved copies, rules for a drive, how healthy a disk is | **done** ([decision 16](decisions/0016-how-a-disk-is.md)) |
 | AI agents that look, check, and ask for copies and backups | **done**, with the Model Context Protocol, off until it is switched on ([decision 17](decisions/0017-agents-ask.md)) |
+| A portable folder and an installer for Windows | **done** ([decision 18](decisions/0018-a-folder-or-an-installer.md)); not signed yet, and not tried on a USB drive between two computers |
 
 ## What it will not be
 

@@ -35,7 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_USER, WNDPROC,
 };
 use winreg::RegKey;
-use winreg::enums::HKEY_CURRENT_USER;
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
 
 /// The number by which Windows knows the user.
 pub fn user() -> io::Result<String> {
@@ -103,6 +103,28 @@ pub fn in_container() -> bool {
 pub fn data_folder() -> io::Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
     Ok(Path::new(&local).join("Kaeru"))
+}
+
+/// The notes of a portable Kaeru: the folder `data` beside its programs. None: this one was installed.
+pub fn portable() -> Option<PathBuf> {
+    portable_at(&std::env::current_exe().ok()?)
+}
+
+fn portable_at(program: &Path) -> Option<PathBuf> {
+    let beside = program.parent()?;
+    // The command line lies one folder deeper.
+    let home =
+        if beside.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) { beside.parent()? } else { beside };
+    let data = home.join("data");
+    (home.join("Kaeru.exe").is_file() && data.is_dir()).then_some(data)
+}
+
+/// Another name for each computer, whatever the user is called there.
+pub fn this_computer() -> String {
+    let known = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(r"SOFTWARE\Microsoft\Cryptography", KEY_READ | KEY_WOW64_64KEY)
+        .and_then(|k| k.get_value("MachineGuid"));
+    known.unwrap_or_else(|_| super::computer())
 }
 
 /// The user's folder for downloads, wherever they have put it.
@@ -241,10 +263,15 @@ impl Drop for OnlyMe {
 
 /// True for the first program that asks for this name, until it ends.
 pub fn first_one(name: &str) -> bool {
-    // SAFETY: the text ends with a zero. The handle stays open on purpose, Windows closes it at the end of the program.
+    // SAFETY: the text ends with a zero. The handle of the first one stays open on purpose, Windows closes it at the end of the
+    // program. Another one lets go of it, or the name would never be free again for as long as it asks.
     unsafe {
-        !CreateMutexW(null_mut(), 1, letters(&format!(r"Local\{name}")).as_ptr()).is_null()
-            && GetLastError() != ERROR_ALREADY_EXISTS
+        let name = CreateMutexW(null_mut(), 1, letters(&format!(r"Local\{name}")).as_ptr());
+        let first = !name.is_null() && GetLastError() != ERROR_ALREADY_EXISTS;
+        if !first && !name.is_null() {
+            CloseHandle(name);
+        }
+        first
     }
 }
 
@@ -363,9 +390,20 @@ pub fn menu(below: &str, places: &[&str], id: &str, entry: Option<(&str, &Path, 
     Ok(())
 }
 
-pub fn has_menu(below: &str, places: &[&str], id: &str) -> bool {
+/// The program that this entry starts, if all these things have it.
+pub fn menu_program(below: &str, places: &[&str], id: &str) -> Option<PathBuf> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
-    places.iter().all(|place| user.open_subkey(format!(r"{below}\{place}\shell\{id}")).is_ok())
+    let mut found = places.iter().map(|place| {
+        let command = user.open_subkey(format!(r"{below}\{place}\shell\{id}\command")).ok()?;
+        program_in(&command.get_value::<String, _>("").ok()?)
+    });
+    let first = found.next()??;
+    found.all(|p| p.as_ref() == Some(&first)).then_some(first)
+}
+
+/// The program in a line such as `"C:\a b\Kaeru.exe" --background`.
+pub fn program_in(command: &str) -> Option<PathBuf> {
+    command.strip_prefix('"')?.split_once('"').map(|(program, _)| program.into())
 }
 
 #[cfg(test)]
@@ -378,6 +416,21 @@ mod tests {
         assert!(!OnlyMe::new().unwrap().raw().is_null());
         let name = format!("kaeru-test-{}", std::process::id());
         assert!(first_one(&name) && !first_one(&name));
+    }
+
+    #[test]
+    fn portable_is_a_folder_beside_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let (window, line) = (dir.path().join("Kaeru.exe"), dir.path().join("bin").join("kaeru.exe"));
+        std::fs::write(&window, "").unwrap();
+        assert_eq!((portable_at(&window), portable_at(&line)), (None, None));
+        std::fs::create_dir(dir.path().join("data")).unwrap();
+        let data = Some(dir.path().join("data"));
+        assert_eq!((portable_at(&window), portable_at(&line)), (data.clone(), data.clone()));
+        assert_eq!(portable_at(&dir.path().join("kaeru-service.exe")), data);
+        std::fs::remove_file(&window).unwrap();
+        assert_eq!(portable_at(&line), None, "some other folder that is called data");
+        assert!(portable().is_none() && this_computer().len() > 8);
     }
 
     /// Below a key of its own, so that the real menu and the real start of this user never change.
@@ -394,7 +447,8 @@ mod tests {
         let program = Path::new(r"C:\Program Files\Kaeru\Kaeru.exe");
         menu(&below, FOLDERS, "KaeruPaste", Some(("Paste with Kaeru", program, "--paste"))).unwrap();
         menu(&below, FILES, "KaeruCheck", Some(("Check with Kaeru", program, "--check"))).unwrap();
-        assert!(has_menu(&below, FOLDERS, "KaeruPaste") && has_menu(&below, FILES, "KaeruCheck"));
+        assert_eq!(menu_program(&below, FOLDERS, "KaeruPaste").as_deref(), Some(program));
+        assert_eq!(menu_program(&below, FILES, "KaeruCheck").as_deref(), Some(program));
         let user = RegKey::predef(HKEY_CURRENT_USER);
         let command = |key: &str| -> String {
             user.open_subkey(format!(r"{below}\{key}\command")).unwrap().get_value("").unwrap()
@@ -408,7 +462,7 @@ mod tests {
             menu(&below, FOLDERS, "KaeruPaste", None).unwrap();
             menu(&below, FILES, "KaeruCheck", None).unwrap();
         }
-        assert!(!has_menu(&below, FOLDERS, "KaeruPaste") && !has_menu(&below, FILES, "KaeruCheck"));
+        assert!(menu_program(&below, FOLDERS, "KaeruPaste").or(menu_program(&below, FILES, "KaeruCheck")).is_none());
         user.delete_subkey_all(&below).unwrap();
     }
 }

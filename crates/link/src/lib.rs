@@ -26,6 +26,9 @@ pub type Answer = Result<Value, String>;
 #[derive(Debug, Clone)]
 pub struct Home {
     pub data: PathBuf,
+    /// What only this computer can use: whatever is sealed for this user here, and its connections. The same folder as `data`,
+    /// except for a portable Kaeru, which has one for each computer that it comes to.
+    pub own: PathBuf,
     pub door: String,
 }
 
@@ -35,7 +38,13 @@ impl Home {
         if let Some(data) = std::env::var_os("KAERU_DATA").filter(|d| !d.is_empty()) {
             return Ok(Home::other(Path::new(&data), &user));
         }
-        Ok(Home { data: platform::data_folder()?, door: format!("kaeru-{user}") })
+        if let Some(data) = platform::portable() {
+            let home = Home::other(&data, &user);
+            let pc = sum(&format!("{user} {}", platform::this_computer()));
+            return Ok(Home { own: home.data.join(format!("pc-{:08x}", pc as u32)), ..home });
+        }
+        let data = platform::data_folder()?;
+        Ok(Home { own: data.clone(), data, door: format!("kaeru-{user}") })
     }
 
     /// Notes that lie somewhere else, and the service that keeps them.
@@ -45,11 +54,20 @@ impl Home {
 
     fn other(data: &Path, user: &str) -> Home {
         let data = std::path::absolute(data).unwrap_or_else(|_| data.into());
-        // Two places never share a door. FNV-1a, because its result stays the same with every version of Rust.
-        let text = data.to_string_lossy().to_lowercase();
-        let sum = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        Home { data, door: format!("kaeru-{user}-{sum:016x}") }
+        // Two places never share a door.
+        let sum = sum(&data.to_string_lossy().to_lowercase());
+        Home { own: data.clone(), data, door: format!("kaeru-{user}-{sum:016x}") }
     }
+
+    /// The notes lie beside the program and go where it goes.
+    pub fn is_portable(&self) -> bool {
+        self.own != self.data
+    }
+}
+
+/// FNV-1a, because its result stays the same with every version of Rust.
+fn sum(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 // The side that answers

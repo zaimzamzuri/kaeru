@@ -28,7 +28,9 @@
 | `crates/service` | the program that owns the jobs |
 | `crates/cli` | the command line and `kaeru bench` |
 | `apps/desktop` | the window (React) and its program (Tauri) |
+| `packaging/windows` | the portable ZIP and the installer, both made by `pack.mjs` |
 | `packaging/linux` | the installer for systemd and the files for a container |
+| `packaging/notices.mjs` | collects the licences of everything that Kaeru is built from |
 
 ## One large file
 
@@ -142,6 +144,10 @@ An agent starts `kaeru mcp`. That program speaks the Model Context Protocol over
 
 `queued → scanning → running → completed`, or `problems` when some files could not be copied.
 On the way: `stopping → paused`, `waiting_device`, `waiting_space`, `waiting_answer`, `cancelled`, `failed`. `State::may_become` in `crates/engine/src/model.rs` holds every allowed step.
+
+## Where the notes are
+
+`link::Home` says it for all three programs: first `KAERU_DATA`, then a folder `data` beside `Kaeru.exe`, then `%LOCALAPPDATA%\Kaeru`. It names two folders. `data` holds what may travel, and `own` what only this account on this computer can open. In an installed Kaeru they are the same. In a portable one `own` is `data\pc-…`. [Decision 18](decisions/0018-a-folder-or-an-installer.md)
 
 ## The pipe
 

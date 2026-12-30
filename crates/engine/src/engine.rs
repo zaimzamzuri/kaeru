@@ -191,6 +191,8 @@ pub struct Engine {
     next_check: AtomicI64,
     who: Mutex<Option<Arc<Looking>>>,
     pub clips: Arc<Clips>,
+    /// Only for notes that go from computer to computer: there whether the clipboard is kept is a mark of this one.
+    clips_here: Option<PathBuf>,
     pub hidden: Arc<Hidden>,
     backups: backups::Desk,
     listeners: Mutex<Vec<Sender<Happened>>>,
@@ -251,6 +253,12 @@ fn fits(wanted: &[(String, bool)], others: &[&[(String, bool)]]) -> bool {
 impl Engine {
     /// Opens the notes in this folder and goes on with what was left.
     pub fn open(data: &Path) -> Result<Arc<Engine>, String> {
+        Self::open_on(data, data)
+    }
+
+    /// The same for notes that go from computer to computer. What was copied to the clipboard stays in `own`, which is for
+    /// this one: it is sealed for its user, and they decide on every computer anew whether anything is kept there.
+    pub fn open_on(data: &Path, own: &Path) -> Result<Arc<Engine>, String> {
         std::fs::create_dir_all(data).map_err(|e| format!("{}: {e}", data.display()))?;
         let store = Store::open(&data.join("kaeru.db"))?;
         let settings = store.setting("settings")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -271,7 +279,11 @@ impl Engine {
             }
         }
         let (kick, kicked) = channel();
-        let settings: Settings = settings;
+        let mut settings: Settings = settings;
+        let clips_here = (own != data).then(|| own.join("clips.on"));
+        if let Some(mark) = &clips_here {
+            settings.clipboard.on = mark.is_file();
+        }
         let kept = store.setting("hidden")?;
         let engine = Arc::new_cyclic(|me| Engine {
             data: data.into(),
@@ -280,7 +292,8 @@ impl Engine {
             checks: Mutex::default(),
             next_check: AtomicI64::new(1),
             who: Mutex::default(),
-            clips: Clips::new(data, {
+            clips_here,
+            clips: Clips::new(own, {
                 let me = me.clone();
                 move || {
                     if let Some(me) = Weak::<Engine>::upgrade(&me) {
@@ -575,6 +588,11 @@ impl Engine {
         new.hide.idle = new.hide.idle.min(1440);
         new.drives.retain(|_, rule| *rule != Rule::default());
         self.clips.follow(&new.clipboard)?;
+        if let Some(mark) = &self.clips_here {
+            let done = if new.clipboard.on { std::fs::write(mark, []) } else { std::fs::remove_file(mark) };
+            done.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+                .map_err(|e| format!("{}: {e}", mark.display()))?;
+        }
         self.hidden.follow(&new.hide);
         self.store.set_setting("settings", &serde_json::to_string(&new).map_err(|e| e.to_string())?)?;
         *self.settings.lock().unwrap() = new.clone();

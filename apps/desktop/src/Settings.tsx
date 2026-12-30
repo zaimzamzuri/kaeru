@@ -67,11 +67,11 @@ export function Settings({ settings, agents, keysWrong, attempt }: { settings: W
           </div>
         </div>
         <label>
-          <span>Start with Windows<small>Quietly, beside the clock. Copies that were interrupted go on by themselves.</small></span>
+          <span>Start with Windows<small>Quietly, beside the clock. Copies that were interrupted go on by themselves.{here?.portable && " Turn it off again before you take Kaeru away from this computer."}</small></span>
           <input type="checkbox" role="switch" disabled={!here} checked={here?.autostart ?? false} onChange={turn("autostart")} />
         </label>
         <label>
-          <span>Kaeru in Explorer's menu<small>"Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both. Windows 11 shows them under "Show more options".</small></span>
+          <span>Kaeru in Explorer's menu<small>"Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both. Windows 11 shows them under "Show more options".{here?.portable && " Turn it off again before you take Kaeru away from this computer."}</small></span>
           <input type="checkbox" role="switch" disabled={!here} checked={here?.menu ?? false} onChange={turn("menu")} />
         </label>
         <label>
@@ -92,7 +92,7 @@ export function Settings({ settings, agents, keysWrong, attempt }: { settings: W
       <h3>Clipboard</h3>
       <ClipSettings wishes={settings.clipboard} keysWrong={keysWrong} set={(clipboard) => attempt(() => ask("set", { clipboard }))} />
       {agents && <><h3>AI agents</h3><AgentSettings agents={agents} attempt={attempt} /></>}
-      {here && <p className="about">Kaeru {here.version}. Its notes are in <button className="quiet" onClick={() => attempt(() => openFolder(here.data))}>{here.data}</button></p>}
+      {here && <p className="about">Kaeru {here.version}{here.portable && ", portable"}. Its notes are in <button className="quiet" onClick={() => attempt(() => openFolder(here.data))}>{here.data}</button></p>}
     </div>
   );
 }

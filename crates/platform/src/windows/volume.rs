@@ -9,6 +9,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
 use windows_sys::Win32::Storage::FileSystem::{
     BusTypeUsb, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW,
     GetVolumeNameForVolumeMountPointW, GetVolumePathNameW, GetVolumePathNamesForVolumeNameW,
@@ -24,8 +25,30 @@ use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOTE, 
 
 const FILE_NAMED_STREAMS: u32 = 0x0004_0000;
 
+/// How a portable Kaeru calls the drive it lies on. Windows gives many USB sticks another number on every computer, and what was
+/// noted about this one has to be found again on all of them.
+const OURS: &str = "the drive of this Kaeru";
+
+/// The number that this drive has here. None: this Kaeru is not portable, or its drive never goes anywhere.
+fn ours() -> Option<&'static str> {
+    static ID: OnceLock<Option<String>> = OnceLock::new();
+    ID.get_or_init(|| {
+        let volume = seen(&super::portable()?).ok()?;
+        (volume.kind == Kind::Removable || volume.usb).then_some(volume.id)
+    })
+    .as_deref()
+}
+
 /// The drive that this path is on. The path itself need not exist, its drive has to.
 pub fn volume_of(path: &Path) -> io::Result<Volume> {
+    let mut volume = seen(path)?;
+    if ours() == Some(&*volume.id) {
+        volume.id = OURS.into();
+    }
+    Ok(volume)
+}
+
+fn seen(path: &Path) -> io::Result<Volume> {
     let mut root = [0u16; 1024];
     let asked = super::plain(path);
     let asked: Vec<u16> = if asked.as_os_str().len() < 1000 { letters(&asked.to_string_lossy()) } else { wide(path) };
@@ -81,6 +104,7 @@ pub fn volume_of(path: &Path) -> io::Result<Volume> {
 
 /// Where this drive is now. None: it is not connected.
 pub fn find_volume(id: &str) -> Option<PathBuf> {
+    let id = if id == OURS { ours()? } else { id };
     if !id.starts_with(r"\\?\Volume{") {
         // A network drive is known by its place.
         return std::fs::metadata(id).is_ok().then(|| id.into());
