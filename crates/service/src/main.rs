@@ -1,6 +1,7 @@
 //! The program in the background that owns the jobs.
 //!
 //! It has no window. It stays as long as somebody is connected or something is left to do, and ends by itself otherwise.
+//! `kaeru-service stay` never ends by itself and tells its troubles to whoever has started it: for systemd and containers.
 #![windows_subsystem = "windows"]
 
 mod board;
@@ -26,18 +27,35 @@ fn main() {
     };
     let _ = std::fs::create_dir_all(&home.data);
     let _ = platform::only_mine(&home.data);
-    let _ = platform::errors_to(&home.data.join("service.log"));
-    if let Err(e) = run(&home) {
+    let stays = std::env::args().nth(1).is_some_and(|word| word == "stay");
+    if !stays {
+        let _ = platform::errors_to(&home.data.join("service.log"));
+    }
+    let end = Arc::new(Notify::new());
+    #[cfg(unix)]
+    {
+        let end = end.clone();
+        platform::when_told_to_end(move || end.notify_one());
+    }
+    if let Err(e) = run(&home, stays, end) {
         eprintln!("{e}");
         std::process::exit(1);
     }
 }
 
-fn run(home: &Home) -> Result<(), String> {
+fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         // Whoever has the door is the only service. A second one that starts at the same moment ends here.
-        let Ok(server) = Server::new(home).inspect_err(|e| eprintln!("{}: {e}", home.door)) else { return Ok(()) };
+        let server = match Server::new(home) {
+            Ok(server) => server,
+            // Whoever wants it to stay tries again later, when the other one has ended.
+            Err(e) if stays => return Err(format!("Kaeru's service runs already, or cannot begin: {e}")),
+            Err(e) => {
+                eprintln!("{}: {e}", home.door);
+                return Ok(());
+            }
+        };
         let (events, _) = broadcast::channel::<Arc<str>>(1024);
         let jobs = Jobs::open(&home.data, events.clone())?;
         // Without it everything else goes on, and whoever asks for it hears why it is not there.
@@ -61,10 +79,10 @@ fn run(home: &Home) -> Result<(), String> {
         if let Ok(page) = &*page {
             pass_on(page.listen(), events.clone());
         }
-        let (clients, quit) = (server.clients(), Arc::new(Notify::new()));
+        let clients = server.clients();
         let (asks, ends, folders, pages) = (jobs.clone(), quit.clone(), hub.clone(), page.clone());
         // Backups that come by themselves, folders that are kept the same, and phones need somebody who is there.
-        let stays = || {
+        let is_needed = || {
             let in_step = hub.as_ref().as_ref().is_ok_and(sync::Hub::is_on);
             jobs.has_timetable() || in_step || page.as_ref().as_ref().is_ok_and(portal::Hub::is_on)
         };
@@ -94,7 +112,7 @@ fn run(home: &Home) -> Result<(), String> {
                 }
                 tokio::select! {
                     () = changed => {}
-                    () = tokio::time::sleep(ALONE) => if clients.count.load(Ordering::SeqCst) == 0 && jobs.is_idle() && !stays() { return },
+                    () = tokio::time::sleep(ALONE) => if clients.count.load(Ordering::SeqCst) == 0 && jobs.is_idle() && !stays && !is_needed() { return },
                 }
             }
         };

@@ -24,7 +24,7 @@ impl Foe {
         let (key, _) = greet::pair(&at, &me, code["code"].as_str().unwrap(), "Foe").unwrap();
         let (mut say, hear) = greet::call(&at, &me, &key).unwrap();
         hear.lost_after(std::time::Duration::from_secs(15)).unwrap();
-        say.send(&Word::Hello { name: "Foe".into(), version: "0".into(), run: 7, port: 1 }, &[]).unwrap();
+        say.send(&Word::Hello { name: "Foe".into(), version: "0".into(), run: 7, port: 1, clips: false }, &[]).unwrap();
         let mut foe = Foe { say, hear };
         foe.until(|w| matches!(w, Word::Folders { .. }).then_some(()));
         foe

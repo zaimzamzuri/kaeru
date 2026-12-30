@@ -25,6 +25,11 @@ fn named(said: &str, home: &Path) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+/// Whether this runs in a container of Docker or Podman, which has a network of its own.
+pub fn in_container() -> bool {
+    Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists()
+}
+
 /// How this computer calls itself.
 pub fn computer() -> String {
     host_name()

@@ -6,6 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// Only Linux has them.
+pub fn in_container() -> bool {
+    false
+}
+
 /// Where Kaeru keeps its notes.
 pub fn data_folder() -> io::Result<PathBuf> {
     let home = home().ok_or_else(|| io::Error::other("HOME is not set"))?;

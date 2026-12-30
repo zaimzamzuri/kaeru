@@ -50,7 +50,8 @@ pub fn ticks(ms: i64) -> u64 {
 
 /// What the page shows of something in a folder. None: it stays out of sight.
 fn seen(entry: &std::fs::DirEntry) -> Option<(Entry, PathBuf)> {
-    let name = platform::composed(entry.file_name().to_str()?).into_owned();
+    // Exactly as it is written there. The same name written in another way would be another file on some systems.
+    let name = entry.file_name().to_str()?.to_owned();
     let meta = entry.metadata().ok()?;
     let stamp = platform::stamp(&meta);
     // What has a name that no address can hold could not be fetched either.
@@ -381,5 +382,10 @@ mod tests {
         assert_eq!(inside, ["Bilder/", "Bilder/a.jpg", "Bilder/Übung/", "Bilder/Übung/ÄPFEL.txt", "page.html"]);
         assert_eq!(std::io::read_to_string(zip.by_name("Bilder/Übung/ÄPFEL.txt").unwrap()).unwrap(), "apples");
         assert!(pack(&root, &["../x".into()], Vec::new(), &|| true).is_err());
+        // An Ü of two letters, as other computers write it: what is shown can also be fetched.
+        std::fs::write(at("U\u{308}ber.txt"), "about").unwrap();
+        let found = find(&root, "", "\u{fc}ber").unwrap().entries.remove(0);
+        assert_eq!((platform::composed(&found.name).as_ref(), found.size), ("\u{dc}ber.txt", 5));
+        assert!(open(&root, &found.name).is_ok());
     }
 }

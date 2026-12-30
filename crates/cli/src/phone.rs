@@ -198,6 +198,13 @@ pub async fn run(client: &Client, events: &mut Events, words: &Words) -> Result<
 async fn code(client: &Client, events: &mut Events, args: Map<String, Value>, json: bool) -> Result<u8> {
     client.call("listen", json!({})).await?;
     let before = client.call("page_code", args.into()).await?;
+    if list(&before["addresses"]).is_empty() {
+        return Err(
+            "This computer is in no network, or in a container that does not know its address: KAERU_ADDRESS tells it."
+                .to_string()
+                .into(),
+        );
+    }
     if json {
         println!("{before}");
     } else {

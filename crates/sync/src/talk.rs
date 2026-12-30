@@ -19,6 +19,8 @@ pub struct Conn {
     pub called: bool,
     /// Another number each time the program there starts.
     pub run: AtomicU64,
+    /// The other one has a clipboard.
+    pub clips: AtomicBool,
     sender: Mutex<Sender>,
     handle: TcpStream,
     waiting: Mutex<HashMap<u64, Give<Answer>>>,
@@ -41,6 +43,7 @@ impl Conn {
             device,
             called,
             run: AtomicU64::new(0),
+            clips: AtomicBool::new(false),
             sender: Mutex::new(sender),
             handle,
             waiting: Mutex::default(),

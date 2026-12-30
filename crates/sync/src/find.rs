@@ -74,8 +74,13 @@ fn around(ip: Ipv4Addr) -> impl Iterator<Item = Ipv4Addr> {
     (1..255).filter(move |d| *d != own).map(move |d| Ipv4Addr::new(a, b, c, d))
 }
 
-/// Where the user's other computers can reach this one.
+/// Where the user's other computers can reach this one. In a container only the user knows that: `KAERU_ADDRESS`.
 pub fn addresses() -> Vec<Ipv4Addr> {
+    let told = std::env::var("KAERU_ADDRESS").unwrap_or_default();
+    let told: Vec<Ipv4Addr> = told.split([',', ' ']).filter_map(|a| a.parse().ok()).collect();
+    if !told.is_empty() || platform::in_container() {
+        return told;
+    }
     // Nothing is sent by this. The system only finds out which way a message would take.
     let usual = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|s| {
         s.connect((Ipv4Addr::new(192, 0, 2, 1), crate::PORT))?;

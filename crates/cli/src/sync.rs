@@ -26,6 +26,7 @@ pub const ALONE_HELP: &str = r"Kaeru keeps folders the same on several computers
 
   --json                         answers for programs, one JSON value on each line
 
+So that it is always there, also after a restart: kaeru-service stay, started by systemd or in a container.
 Copying, backups and the window are only there on Windows so far.
 ";
 
@@ -184,7 +185,8 @@ fn overview(v: &Value) -> String {
         return "Switched off: this computer listens to nobody. kaeru sync on changes that.\n".into();
     }
     let at: Vec<&str> = list(&v["addresses"]).iter().map(text).collect();
-    out += &format!("This computer is {}, at {}.\n", text(&v["name"]), at.join(", "));
+    let at = if at.is_empty() { String::new() } else { format!(", at {}", at.join(", ")) };
+    out += &format!("This computer is {}{at}.\n", text(&v["name"]));
     if !text(&v["why"]).is_empty() {
         out += &format!("{}\n", text(&v["why"]));
     }
@@ -409,7 +411,9 @@ async fn code(client: &Client, events: &mut Events, before: &Value, json: bool) 
     } else {
         let at: Vec<&str> = list(&code["addresses"]).iter().map(text).collect();
         println!("{}\n\nOn the other computer: kaeru sync on, and then kaeru sync pair {0}", text(&code["code"]));
-        println!("If it is not found: kaeru sync pair {} {}", text(&code["code"]), at.first().unwrap_or(&""));
+        // In a container only the user knows it.
+        let at = at.first().unwrap_or(&"ADDRESS-OF-THIS-COMPUTER");
+        println!("If it is not found: kaeru sync pair {} {at}", text(&code["code"]));
         println!("The code works once, for {} minutes.", number(&code["seconds"]) / 60);
     }
     let known: Vec<&Value> = list(&before["devices"]).iter().map(|d| &d["mark"]).collect();

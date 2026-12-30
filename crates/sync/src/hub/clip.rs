@@ -60,6 +60,9 @@ impl Inner {
                 let id = self.send_new(&json!({ "device": device.n, "paths": paths }))?;
                 Ok(json!({ "files": id }))
             }
+            Given::Clip(_) if !conn.clips.load(Ordering::Relaxed) => {
+                Err(format!("{} has no clipboard. Send it as a file.", device.name))
+            }
             Given::Clip(data) if data.len() > MOST => Err("This is too large for that. Send it as a file.".into()),
             Given::Clip(data) => {
                 self.up.wait(data.len() as u64, &self.stop);
@@ -92,6 +95,9 @@ impl Inner {
                 }
                 let all = me.index.devices().unwrap_or_default();
                 for conn in all.iter().filter(|d| d.clips_out).filter_map(|d| me.conn(d.n)) {
+                    if !conn.clips.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     me.up.wait(data.len() as u64, &me.stop);
                     let _ = conn.say(&Word::Clip { auto: true }, &data);
                 }

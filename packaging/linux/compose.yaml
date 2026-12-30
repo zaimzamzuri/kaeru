@@ -1,0 +1,32 @@
+# docker compose up -d --build                    starts it, also after a restart
+# docker compose exec kaeru kaeru sync on         your other computers can reach it
+# docker compose exec kaeru kaeru sync code       shows a code for one of them
+# docker compose exec kaeru kaeru sync help       everything else
+services:
+  kaeru:
+    build: .
+    image: kaeru
+    # So your other computers call it.
+    hostname: server
+    # The user that your folders belong to: id -u and id -g show the numbers.
+    user: "1000:1000"
+    environment:
+      # The address of this server in your network, such as 192.168.0.10. Kaeru tells it to your other computers and phones.
+      KAERU_ADDRESS: ""
+    volumes:
+      - notes:/notes
+      # Your folders, one line for each. Kaeru sees nothing else. In Kaeru this one is /files.
+      - ./files:/files
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      # Docker opens this past the firewall. Only at one address: "192.168.0.10:22837:22837"
+      - "22837:22837"
+      # The page for phones:
+      # - "22838:22838"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  notes:

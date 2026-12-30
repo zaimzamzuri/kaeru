@@ -82,7 +82,8 @@ impl Pc {
             data: self.dir.join("notes"),
             listen,
             computer: self.name.clone(),
-            clipboard: Some(self.board.clone()),
+            // A server has none.
+            clipboard: (self.name != "Server").then(|| self.board.clone() as Arc<dyn Clipboard>),
         };
         self.hub = Some(Hub::open(setup).unwrap());
     }

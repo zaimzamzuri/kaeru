@@ -755,16 +755,23 @@ impl Inner {
         let Ok(conn) = Conn::new(device.n, called, sender) else { return };
         let conn = Arc::new(conn);
         let port = locked(&self.net).port.unwrap_or(0);
-        let hello = Word::Hello { name: self.wishes().name, version: engine::VERSION.into(), run: self.run, port };
+        let hello = Word::Hello {
+            name: self.wishes().name,
+            version: engine::VERSION.into(),
+            run: self.run,
+            port,
+            clips: self.setup.clipboard.is_some(),
+        };
         if device.paused || self.stopped() || conn.say(&hello, &[]).is_err() {
             return conn.close();
         }
         // First the other one says which run of the program it is. Then it is known which of two lines stays.
-        let Ok((Word::Hello { name, run, port, .. }, _)) = receiver.hear() else { return conn.close() };
+        let Ok((Word::Hello { name, run, port, clips, .. }, _)) = receiver.hear() else { return conn.close() };
         if receiver.lost_after(LOST).is_err() {
             return conn.close();
         }
         conn.run.store(run, Ordering::Relaxed);
+        conn.clips.store(clips, Ordering::Relaxed);
         {
             let mut conns = locked(&self.conns);
             if let Some(old) = conns.get(&device.n).filter(|c| !c.is_closed()) {

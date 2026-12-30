@@ -181,6 +181,9 @@ pub enum Word {
         version: String,
         run: u64,
         port: u16,
+        /// There is a clipboard that something can be sent to.
+        #[serde(default)]
+        clips: bool,
     },
     /// All folders that are shared with the one who hears this.
     Folders {

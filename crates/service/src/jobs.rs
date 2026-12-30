@@ -60,7 +60,7 @@ impl Jobs {
     pub fn call(&self, what: &str, _: &Value) -> Result<Value, String> {
         match what {
             "hello" => Ok(serde_json::json!({ "version": engine::VERSION, "data": &*self.0 })),
-            _ => Err(format!("Kaeru for {} only keeps folders the same so far.", platform::SYSTEM)),
+            _ => Err(format!("Kaeru for {} cannot do this yet.", platform::SYSTEM)),
         }
     }
     pub fn has_timetable(&self) -> bool {

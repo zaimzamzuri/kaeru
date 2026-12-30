@@ -67,6 +67,11 @@ unsafe fn name_of(sid: *mut c_void) -> io::Result<String> {
     }
 }
 
+/// Only Linux has them.
+pub fn in_container() -> bool {
+    false
+}
+
 /// Where Kaeru keeps its notes.
 pub fn data_folder() -> io::Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;

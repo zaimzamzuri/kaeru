@@ -82,3 +82,18 @@ fn by_itself_only_where_it_is_wanted() {
     b.call("device_forget", json!({ "id": from }));
     b.wait("nobody listens", |_| !b.board.listens());
 }
+
+#[test]
+fn to_a_computer_without_a_clipboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (Pc::new(dir.path(), "Desk"), Pc::new(dir.path(), "Server"));
+    let to = a.pair(&b);
+    a.board.copy("Grüße");
+    assert!(a.try_call("send_clip", json!({ "device": to })).unwrap_err().contains("Server has no clipboard"));
+    // Files that were copied still arrive.
+    a.write("a.txt", "one");
+    *a.board.files.lock().unwrap() = vec![a.at("a.txt")];
+    a.call("send_clip", json!({ "device": to }));
+    b.wait("the file", |v| v["parcels"][0]["label"] == "a.txt");
+    assert!(b.try_call("send_clip", json!({ "device": b.device(&a) })).is_err());
+}

@@ -43,6 +43,32 @@ pub fn errors_to(file: &Path) -> io::Result<()> {
     worked(unsafe { libc::dup2(log.as_raw_fd(), 2) })
 }
 
+/// When the system or the user wants this program to end, `act` is called instead. The second time it ends at once.
+/// Has to come before every other thread, because they all begin with what the first one listens to.
+pub fn when_told_to_end(act: impl FnOnce() + Send + 'static) {
+    // SAFETY: the set is filled by the system before it is used, and lives as long as the calls.
+    let told = unsafe {
+        let mut told: libc::sigset_t = zeroed();
+        libc::sigemptyset(&mut told);
+        libc::sigaddset(&mut told, libc::SIGTERM);
+        libc::sigaddset(&mut told, libc::SIGINT);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &told, std::ptr::null_mut());
+        told
+    };
+    let wait = move || {
+        let mut which = 0;
+        // SAFETY: both live as long as the call.
+        unsafe { libc::sigwait(&told, &mut which) }
+    };
+    std::thread::spawn(move || {
+        if wait() == 0 {
+            act();
+            wait();
+        }
+        std::process::exit(1);
+    });
+}
+
 /// The name in the network, without its ending.
 pub(crate) fn host_name() -> String {
     let mut room = [0u8; 256];
