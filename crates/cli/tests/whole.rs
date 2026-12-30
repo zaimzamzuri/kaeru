@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use std::env::consts::EXE_SUFFIX;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
@@ -10,9 +10,18 @@ struct Place {
     dir: tempfile::TempDir,
 }
 
+/// The command line. `KAERU_APP` is a folder with finished programs, for when another computer has built them.
+fn kaeru() -> PathBuf {
+    match std::env::var_os("KAERU_APP") {
+        Some(app) => PathBuf::from(app).join(format!("bin/kaeru{EXE_SUFFIX}")),
+        None => env!("CARGO_BIN_EXE_kaeru-cli").into(),
+    }
+}
+
 /// The service is no part of this crate, but it is built into the folder beside it.
 fn service() -> PathBuf {
-    let mut at = Path::new(env!("CARGO_BIN_EXE_kaeru-cli"));
+    let kaeru = kaeru();
+    let mut at = kaeru.as_path();
     while let Some(up) = at.parent() {
         let there = up.join(format!("kaeru-service{EXE_SUFFIX}"));
         if there.is_file() {
@@ -31,7 +40,7 @@ impl Place {
         }
         // As it is put together for the user.
         std::fs::copy(service(), dir.path().join(format!("app/kaeru-service{EXE_SUFFIX}"))).unwrap();
-        std::fs::copy(env!("CARGO_BIN_EXE_kaeru-cli"), dir.path().join(format!("app/bin/kaeru{EXE_SUFFIX}"))).unwrap();
+        std::fs::copy(kaeru(), dir.path().join(format!("app/bin/kaeru{EXE_SUFFIX}"))).unwrap();
         Place { dir }
     }
     fn at(&self, name: &str) -> PathBuf {

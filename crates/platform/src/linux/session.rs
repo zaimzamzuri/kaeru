@@ -73,6 +73,22 @@ pub fn cloud(path: &Path) -> Option<String> {
     mine.map(Path::new).any(|p| p.is_absolute() && path.starts_with(p)).then(|| "Dropbox".into())
 }
 
+/// Only Windows is asked for this so far.
+pub fn is_metered() -> bool {
+    false
+}
+
+/// No plug, and so every byte takes something of the battery.
+pub fn on_battery() -> bool {
+    let all = std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten();
+    let says = |at: &std::path::Path, what: &str| {
+        std::fs::read_to_string(at.join(what)).is_ok_and(|text| text.trim() == "Discharging")
+    };
+    // The battery of a mouse is one of a device.
+    let own = |at: &std::path::Path| std::fs::read_to_string(at.join("scope")).map_or(true, |s| s.trim() != "Device");
+    all.map(|one| one.path()).any(|at| own(&at) && at.join("capacity").exists() && says(&at, "status"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,20 +114,4 @@ mod tests {
         assert_eq!(named("XDG_DOWNLOAD_DIR=\"/data/in\"", Path::new("/home/me")).unwrap(), Path::new("/data/in"));
         assert_eq!(named("", Path::new("/home/me")), None);
     }
-}
-
-/// Only Windows is asked for this so far.
-pub fn is_metered() -> bool {
-    false
-}
-
-/// No plug, and so every byte takes something of the battery.
-pub fn on_battery() -> bool {
-    let all = std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten();
-    let says = |at: &std::path::Path, what: &str| {
-        std::fs::read_to_string(at.join(what)).is_ok_and(|text| text.trim() == "Discharging")
-    };
-    // The battery of a mouse is one of a device.
-    let own = |at: &std::path::Path| std::fs::read_to_string(at.join("scope")).map_or(true, |s| s.trim() != "Device");
-    all.map(|one| one.path()).any(|at| own(&at) && at.join("capacity").exists() && says(&at, "status"))
 }

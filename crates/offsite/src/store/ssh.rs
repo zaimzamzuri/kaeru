@@ -139,6 +139,9 @@ impl Ssh {
             Trouble::Refused("The program ssh was not found on this computer.".into())
         } else if said.contains("HOST IDENTIFICATION HAS CHANGED") {
             Trouble::Refused(format!("{host} is not the server that it was. {by_hand} in a terminal says more."))
+        } else if (said.contains("Permission denied") || said.contains("ost key")) && has_no_keys() {
+            // The service that `install.sh` puts in sees nothing of the homes.
+            Trouble::Refused("Kaeru sees no .ssh folder here. Let it read yours: sudo ./install.sh ~/.ssh".into())
         } else if said.contains("Host key verification failed") || said.contains("host key is known") {
             Trouble::Refused(format!(
                 "This computer does not know {host} yet. Connect once with {by_hand} in a terminal."
@@ -165,6 +168,11 @@ impl Ssh {
             other => other,
         }
     }
+}
+
+/// On a server only: elsewhere Kaeru sees what the user sees.
+fn has_no_keys() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("HOME").is_some_and(|h| !PathBuf::from(h).join(".ssh").is_dir())
 }
 
 /// The one that comes with Windows is taken before any other of that name.
@@ -667,10 +675,9 @@ mod tests {
         let ssh = Ssh::new("host", "", 0, "x", "").unwrap();
         let broke = || io::Error::from(io::ErrorKind::UnexpectedEof);
         let said = |text: &str| ssh.no_line(&(broke(), text.into()));
-        assert!(matches!(said("me@host: Permission denied (publickey)."), Trouble::Refused(w) if w.contains("key")));
-        assert!(
-            matches!(said("Host key verification failed.\r\n"), Trouble::Refused(w) if w.contains("does not know"))
-        );
+        let (key, host) = if has_no_keys() { ("install.sh", "install.sh") } else { ("a key", "does not know") };
+        assert!(matches!(said("me@host: Permission denied (publickey)."), Trouble::Refused(w) if w.contains(key)));
+        assert!(matches!(said("Host key verification failed.\r\n"), Trouble::Refused(w) if w.contains(host)));
         assert!(
             matches!(said("ssh: connect to host x port 22: Connection timed out"), Trouble::Away(w) if w.contains("timed out"))
         );

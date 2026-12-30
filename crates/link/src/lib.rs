@@ -212,12 +212,14 @@ impl Client {
     }
 
     /// Connects, and starts the service first if it does not run. One of another version is asked to end before.
+    /// Where the system starts it, it is only waited for: one of our own would stand in the way of that one.
     pub async fn connect_or_start(
         home: &Home,
         version: &str,
     ) -> Result<(Client, mpsc::UnboundedReceiver<Value>), String> {
         let began = Instant::now();
         let mut started = false;
+        let kept = is_kept(&home.data);
         loop {
             match Client::connect(home).await {
                 Ok((client, events)) => {
@@ -230,6 +232,13 @@ impl Client {
                     started = false;
                 }
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(e.to_string()),
+                // After a crash systemd takes ten seconds before it starts it again.
+                Err(_) if kept && began.elapsed() > Duration::from_secs(15) => {
+                    return Err(
+                        "Kaeru's service does not run. This system starts it: sudo systemctl start kaeru".into()
+                    );
+                }
+                Err(_) if kept => {}
                 Err(_) if !started => {
                     let here = std::env::current_exe().map_err(|e| e.to_string())?;
                     let program =
@@ -250,6 +259,25 @@ impl Client {
     }
 }
 
+/// Whether systemd or a container looks after the service with these notes.
+#[cfg(target_os = "linux")]
+fn is_kept(data: &Path) -> bool {
+    std::fs::read_to_string("/etc/systemd/system/kaeru.service").is_ok_and(|unit| names(&unit, data))
+        || std::fs::read_to_string("/proc/1/comm").is_ok_and(|first| first.trim() == "kaeru-service")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_kept(_: &Path) -> bool {
+    false
+}
+
+/// The unit that `install.sh` writes names the folder with the notes.
+#[cfg(any(target_os = "linux", test))]
+fn names(unit: &str, data: &Path) -> bool {
+    let line = format!("BindPaths=\"{}\"", data.display());
+    unit.lines().any(|l| l.trim() == line)
+}
+
 fn service() -> String {
     format!("kaeru-service{}", std::env::consts::EXE_SUFFIX)
 }
@@ -257,4 +285,18 @@ fn service() -> String {
 /// Beside this program, or one folder up: the command line has a folder of its own.
 fn find_service(here: &Path) -> Option<PathBuf> {
     here.ancestors().skip(1).take(2).map(|folder| folder.join(service())).find(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_unit_with_these_notes_is_ours() {
+        let unit = "[Service]\nUser=me\nBindPaths=\"/home/me/.local/share/kaeru\"\nBindPaths=\"-/srv/files\"\n";
+        assert!(names(unit, Path::new("/home/me/.local/share/kaeru")));
+        for other in ["/home/you/.local/share/kaeru", "/srv/files", "/tmp/notes"] {
+            assert!(!names(unit, Path::new(other)), "{other}");
+        }
+    }
 }
