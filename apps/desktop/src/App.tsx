@@ -1,5 +1,6 @@
 import { ArrowLeftRight, ClipboardList, History, LockKeyhole, MonitorSmartphone, Settings as Gear, ShieldCheck, Smartphone, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AgentAsks } from "./Agents";
 import { BackupPage } from "./BackupPage";
 import { Backups } from "./Backups";
 import { ask, firstPage, hear, system } from "./bridge";
@@ -16,7 +17,7 @@ import { PhonePage } from "./Phone";
 import { SyncPage } from "./Sync";
 import { type Tool, Tools } from "./Tools";
 import { Transfers } from "./Transfers";
-import type { Backup, Check, Far, Job, Phone, Settings as Wishes, Sync, Vault, Who } from "./types";
+import type { Agents, Backup, Check, Far, Job, Phone, Settings as Wishes, Sync, Vault, Who } from "./types";
 import { Vaults } from "./Vault";
 
 type Name = "transfers" | "backups" | "sync" | "phone" | "vault" | "check" | "clipboard" | "tools" | "settings";
@@ -32,6 +33,7 @@ export function App() {
   /** The backups far away. */
   const [fars, setFars] = useState<Map<number, Far>>(new Map());
   const [vaults, setVaults] = useState<Vault[]>([]);
+  const [agents, setAgents] = useState<Agents | null>(null);
   const [sync, setSync] = useState<Sync | null>(null);
   const [phone, setPhone] = useState<Phone | null>(null);
   /** The folders of a backup that somebody is about to make. */
@@ -66,7 +68,7 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
-      const [all, saved, seen, who, wishes, here, others, page, away, locked] = await Promise.all([ask<Job[]>("jobs"), ask<Backup[]>("backups"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system(), ask<Sync>("sync_view"), ask<Phone>("page_view"), ask<Far[]>("offsite"), ask<Vault[]>("vault")]);
+      const [all, saved, seen, who, wishes, here, others, page, away, locked, helpers] = await Promise.all([ask<Job[]>("jobs"), ask<Backup[]>("backups"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system(), ask<Sync>("sync_view"), ask<Phone>("page_view"), ask<Far[]>("offsite"), ask<Vault[]>("vault"), ask<Agents>("agents")]);
       setJobs(new Map(all.map((j) => [j.id, j])));
       setBackups(new Map(saved.map((b) => [b.id, b])));
       setChecks(new Map(seen.map((c) => [c.id, c])));
@@ -75,6 +77,7 @@ export function App() {
       setPhone(page);
       setFars(new Map(away.map((f) => [f.id, f])));
       setVaults(locked);
+      setAgents(helpers);
       setSettings(wishes);
       setKeysWrong(here.keys_wrong);
       setAway(null);
@@ -98,6 +101,7 @@ export function App() {
       else if (e.event === "backup_gone") setBackups((all) => new Map([...all].filter(([id]) => id !== e.id)));
       else if (e.event === "offsite") setFars((all) => { const next = new Map(all); if (e.backup) next.set(e.backup.id, e.backup); else next.delete(e.gone!); return next; });
       else if (e.event === "vault") setVaults((all) => { const { vault, gone } = e; return !vault ? all.filter((v) => v.id !== gone) : all.some((v) => v.id === vault.id) ? all.map((v) => (v.id === vault.id ? vault : v)) : [...all, vault]; });
+      else if (e.event === "agents") setAgents(e.agents);
       else if (e.event === "sync") setSync(e.sync);
       else if (e.event === "page") setPhone(e.page);
       else if (e.event === "check") setChecks((all) => new Map(all).set(e.check.id, e.check));
@@ -135,6 +139,8 @@ export function App() {
   const shelf = [...backups.values()].toSorted((a, b) => a.name.localeCompare(b.name));
   const backup = page.name === "backup" ? backups.get(page.id) : undefined;
   const jobOf = (b: Backup) => (b.job && jobs?.get(b.job.id)) ?? b.job;
+  /** Which agent asked for which copy. */
+  const by = new Map(agents?.log.flatMap((e) => (e.job === null ? [] : [[e.job, e.agent] as const])));
   const waits = copies.filter((j) => j.state === "waiting_answer").length;
   const farther = [...fars.values()].toSorted((a, b) => a.name.localeCompare(b.name));
   const far = page.name === "far" ? fars.get(page.id) : undefined;
@@ -172,7 +178,7 @@ export function App() {
             <button className="main" onClick={() => attempt(() => ask("hello")).then((fine) => (fine ? load() : undefined))}>Start it</button>
           </div>
         ) : !jobs || !settings ? null : page.name === "settings" ? (
-          <Settings settings={settings} keysWrong={keysWrong} attempt={attempt} />
+          <Settings settings={settings} agents={agents} keysWrong={keysWrong} attempt={attempt} />
         ) : page.name === "backups" || (page.name === "backup" && !backup) || (page.name === "far" && !far) ? (
           <Backups backups={shelf} fars={farther} jobs={jobs} attempt={attempt} open={(id) => setPage({ name: "backup", id })} openFar={(id) => setPage({ name: "far", id })} fresh={() => setFresh([])} />
         ) : far ? (
@@ -194,13 +200,14 @@ export function App() {
         ) : page.name === "job" && job ? (
           <Detail job={job} attempt={attempt} back={job.work === "backup" && job.backup !== null ? () => setPage({ name: "backup", id: job.backup! }) : go("transfers")} look={(paths) => attempt(async () => { await ask("who", { paths }); setTool("in_use"); setPage({ name: "tools" }); })} />
         ) : (
-          <Transfers jobs={copies} attempt={attempt} open={(id) => setPage({ name: "job", id })} start={(w) => setWish(w)} />
+          <Transfers jobs={copies} by={by} attempt={attempt} open={(id) => setPage({ name: "job", id })} start={(w) => setWish(w)} />
         )}
       </main>
       {wish && settings && (
         <NewCopy wish={wish} jobs={copies} usual={settings.options} change={setWish} attempt={attempt} close={() => setWish(null)} started={() => { setWish(null); setPage({ name: "transfers" }); }} />
       )}
       {fresh && <NewBackup sources={fresh} change={setFresh} attempt={attempt} close={() => setFresh(null)} started={(id) => { setFresh(null); setPage({ name: "backup", id }); }} far={(id) => { setFresh(null); setPage({ name: "far", id }); }} />}
+      {agents && <AgentAsks asks={agents.requests} attempt={attempt} />}
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />

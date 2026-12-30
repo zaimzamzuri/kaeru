@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { AgentSettings } from "./Agents";
 import type { Try } from "./App";
 import { ask, openFolder, setSystem, system } from "./bridge";
 import { keyName } from "./format";
 import { Choices } from "./NewCopy";
-import type { ClipWishes, Settings as Wishes, System } from "./types";
+import type { Agents, ClipWishes, Settings as Wishes, System } from "./types";
 
 const THEMES = [["system", "Like Windows"], ["light", "Light"], ["dark", "Dark"]] as const;
 
@@ -47,7 +48,7 @@ function ClipSettings({ wishes, keysWrong, set }: { wishes: ClipWishes; keysWron
   );
 }
 
-export function Settings({ settings, keysWrong, attempt }: { settings: Wishes; keysWrong: string | null; attempt: Try }) {
+export function Settings({ settings, agents, keysWrong, attempt }: { settings: Wishes; agents: Agents | null; keysWrong: string | null; attempt: Try }) {
   const [here, setHere] = useState<System | null>(null);
   useEffect(() => void attempt(async () => setHere(await system())), [attempt]);
   const set = (new_: Partial<Wishes>) => attempt(() => ask("set", new_));
@@ -90,6 +91,7 @@ export function Settings({ settings, keysWrong, attempt }: { settings: Wishes; k
       </section>
       <h3>Clipboard</h3>
       <ClipSettings wishes={settings.clipboard} keysWrong={keysWrong} set={(clipboard) => attempt(() => ask("set", { clipboard }))} />
+      {agents && <><h3>AI agents</h3><AgentSettings agents={agents} attempt={attempt} /></>}
       {here && <p className="about">Kaeru {here.version}. Its notes are in <button className="quiet" onClick={() => attempt(() => openFolder(here.data))}>{here.data}</button></p>}
     </div>
   );

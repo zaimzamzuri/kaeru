@@ -195,6 +195,26 @@ input:is([type="text"], [type="password"])::placeholder { color: var(--soft); op
 .life[data-health="warning"] circle:not(.way) { stroke: var(--note); }
 .life[data-health="failing"] circle:not(.way) { stroke: var(--bad); }
 .life[data-health="failing"] b { color: var(--bad); }
+/* Agents: what they ask for, what they may see and what they did */
+.asked { margin: 12px 0; padding: 10px 14px; background: var(--sunk); border-radius: 10px; font-size: 13px; max-height: 220px; overflow: auto; }
+.asked li { overflow-wrap: anywhere; padding: 2px 0; }
+.asked li:last-child { font-weight: 600; padding-top: 6px; }
+.asked + .notice { margin-bottom: 10px; }
+p.more { color: var(--soft); font-size: 13px; }
+.agents .part { padding: 14px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
+.agents .part > b { font-weight: 600; }
+.agents .part > :is(ul, ol, pre, .actions) { width: 100%; }
+.agents ul li { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.agents ul li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.agents pre { font: 12.5px/1.5 "Cascadia Mono", Consolas, monospace; background: var(--sunk); border-radius: 10px; padding: 12px 14px; overflow: auto; user-select: text; }
+.agents ol li { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; font-size: 13px; }
+.agents ol li small { flex: none; width: 130px; }
+.agents ol li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agents ol li b { font-weight: 600; }
+.agents ol li em { flex: none; color: var(--soft); }
+.agents ol li em[data-mood="good"] { color: var(--word); }
+.agents ol li em[data-mood="bad"] { color: var(--bad); }
+@media (max-width: 760px) { .agents ul li { flex-wrap: wrap; } .agents ul li > span { flex-basis: 100%; } .agents ol li { flex-wrap: wrap; gap: 0 10px; } .agents ol li span { order: 1; flex-basis: 100%; } .agents ol li em { margin-left: auto; } }
 /* Copies that have a name */
 .saved { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .saved li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-width: 0; }

@@ -280,6 +280,8 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                 shell.backups(&client.call("backups", json!({})).await.unwrap_or_default());
                 shell.fars(&client.call("offsite", json!({})).await.unwrap_or_default());
                 shell.sync(&app, &client.call("sync_view", json!({})).await.unwrap_or_default());
+                // It may have been started because an agent waits for an answer.
+                shell.agents(&app, &client.call("agents", json!({})).await.unwrap_or_default());
                 while let Some(event) = events.recv().await {
                     match event["event"].as_str() {
                         Some("show") => {
@@ -299,6 +301,7 @@ async fn stay_linked(app: AppHandle, home: Home, link: Arc<Link>) {
                         Some("backup") => shell.backup(&app, &event["backup"]),
                         Some("offsite") => shell.far(&app, &event),
                         Some("sync") => shell.sync(&app, &event["sync"]),
+                        Some("agents") => shell.agents(&app, &event["agents"]),
                         Some("afresh") => shell.jobs(&app, &client.call("jobs", json!({})).await.unwrap_or_default()),
                         _ => {}
                     }

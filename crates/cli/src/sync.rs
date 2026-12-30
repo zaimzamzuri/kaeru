@@ -22,6 +22,7 @@ pub const ALONE_HELP: &str = r"Kaeru keeps folders the same on several computers
   kaeru sync help                everything about it: connecting computers, sharing folders, wishes
   kaeru offsite                  sealed backups far away: another disk, a server or S3 storage. kaeru offsite help
   kaeru vault                    folders that are really locked with a password. kaeru vault help shows how
+  kaeru agents                   what AI agents may see and ask for. kaeru agents help shows how
   kaeru send                     files or the clipboard, once to another computer. kaeru send help shows how
   kaeru phone                    your folders on your phone, in its browser. kaeru phone help shows how
   kaeru quit                     end the service in the background. It goes on the next time

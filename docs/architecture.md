@@ -128,6 +128,12 @@ A `Rule` belongs to a drive and not to a copy. `Engine::pace` takes the lowest l
 
 `platform::disks` asks each disk what it says of itself, and Windows' log for errors with it. It opens a disk without any right to read or write it, and needs no administrator. [Decision 16](decisions/0016-how-a-disk-is.md) says when a disk counts as healthy.
 
+## AI agents
+
+An agent starts `kaeru mcp`. That program speaks the Model Context Protocol over its own input and output, today's version and the older ones, and passes every question on to the service. It decides nothing.
+
+`crates/agents` decides. `scope.rs` finds the place that is meant, with the same code that keeps phones inside their folders. `tools.rs` answers what is only looking, and makes a `Wish` of everything else: what Kaeru would do, and the same in words. `hub.rs` keeps the wish until the user has answered in the window, looks once more whether it is still the same, and only then asks the engine. What is not in `tools.rs` cannot be asked for. [Decision 17](decisions/0017-agents-ask.md)
+
 ## Hidden folders
 
 `engine/hide.rs` keeps a list with the drive, the path and the number that Windows gave the folder. It changes a folder only if all three fit. If another folder has the name now, it asks. `platform::Moments` says when the screen is locked, Windows ends or nobody is there, and runs only while somebody wants to know.

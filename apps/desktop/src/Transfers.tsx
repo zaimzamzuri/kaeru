@@ -41,7 +41,7 @@ export function Actions({ job, attempt, all = false }: { job: Job; attempt: Try;
 }
 
 /** A job at work, large. */
-export function Big({ job, attempt, open }: { job: Job; attempt: Try; open?: () => void }) {
+export function Big({ job, by, attempt, open }: { job: Job; by?: string; attempt: Try; open?: () => void }) {
   const p = part(job);
   const { all } = job.tally;
   return (
@@ -49,7 +49,7 @@ export function Big({ job, attempt, open }: { job: Job; attempt: Try; open?: () 
       <header>
         <div>
           <h2>{open ? <button className="plain" onClick={open}>{names(job.names)}<ChevronRight size={18} /></button> : stateText(job)}</h2>
-          <p title={job.target}>{open && `${stateText(job)} · `}to {job.target}</p>
+          <p title={job.target}>{open && `${stateText(job)} · `}to {job.target}{by && ` · ${by} asked for it`}</p>
         </div>
         <Actions job={job} attempt={attempt} all={!open} />
       </header>
@@ -127,7 +127,7 @@ function SavedOnes({ attempt, change }: { attempt: Try; change: (w: Wish) => voi
   );
 }
 
-export function Transfers({ jobs, attempt, open, start }: { jobs: Job[]; attempt: Try; open: (id: number) => void; start: (w: Wish) => void }) {
+export function Transfers({ jobs, by, attempt, open, start }: { jobs: Job[]; by: Map<number, string>; attempt: Try; open: (id: number) => void; start: (w: Wish) => void }) {
   const working = jobs.filter((j) => isAtWork(j.state));
   const waiting = jobs.filter((j) => !isAtWork(j.state) && !isOver(j.state));
   const over = jobs.filter((j) => isOver(j.state)).sort((a, b) => (b.finished ?? 0) - (a.finished ?? 0));
@@ -160,7 +160,7 @@ export function Transfers({ jobs, attempt, open, start }: { jobs: Job[]; attempt
         </button>
       )}
       <SavedOnes attempt={attempt} change={start} />
-      {working.map((j) => <Big key={j.id} job={j} attempt={attempt} open={() => open(j.id)} />)}
+      {working.map((j) => <Big key={j.id} job={j} by={by.get(j.id)} attempt={attempt} open={() => open(j.id)} />)}
       {list("Waiting", waiting)}
       {list("Finished", over, <button className="quiet" onClick={() => attempt(() => ask("forget_finished"))}><Eraser size={15} />Clear</button>)}
     </div>

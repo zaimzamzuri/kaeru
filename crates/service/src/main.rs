@@ -91,16 +91,37 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
         if let Ok(vaults) = &*vaults {
             pass_on(vaults.listen(), events.clone());
         }
+        // Everything that Kaeru can do, for whoever may ask for it.
+        let (asks, folders, pages, away, sealed) = (jobs.clone(), hub.clone(), page.clone(), far.clone(), vaults.clone());
+        let all = Arc::new(move |what: &str, args: &Value| match what {
+            _ if sync::hub::knows(what) => folders.as_ref().as_ref().map_err(String::clone)?.call(what, args),
+            _ if portal::knows(what) => pages.as_ref().as_ref().map_err(String::clone)?.call(what, args),
+            _ if offsite::hub::knows(what) => away.as_ref().as_ref().map_err(String::clone)?.call(what, args),
+            _ if vault::hub::knows(what) => sealed.as_ref().as_ref().map_err(String::clone)?.call(what, args),
+            _ => asks.call(what, args),
+        });
+        // Programs with an AI in them. What they may ask for is decided there.
+        let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("bin"))).unwrap_or_default();
+        let setup = agents::Setup {
+            data: home.data.clone(),
+            ask: all.clone(),
+            copies: cfg!(windows),
+            program: beside.join(if cfg!(windows) { "kaeru.exe" } else { "kaeru" }),
+        };
+        let agents = Arc::new(agents::Hub::open(setup).inspect_err(|e| eprintln!("{e}")));
+        if let Ok(agents) = &*agents {
+            pass_on(agents.listen(), events.clone());
+        }
         let clients = server.clients();
-        let (asks, ends, folders, pages, away) = (jobs.clone(), quit.clone(), hub.clone(), page.clone(), far.clone());
-        let sealed = vaults.clone();
+        let (asks, ends, helpers) = (jobs.clone(), quit.clone(), agents.clone());
         // Backups that come by themselves, folders that are kept the same, and phones need somebody who is there.
         let is_needed = || {
             let in_step = hub.as_ref().as_ref().is_ok_and(sync::Hub::is_on);
             let far = far.as_ref().as_ref().is_ok_and(offsite::Hub::is_on);
             // An open vault has to be locked by somebody.
             let open = vaults.as_ref().as_ref().is_ok_and(vault::Hub::is_on);
-            jobs.has_timetable() || in_step || far || open || page.as_ref().as_ref().is_ok_and(portal::Hub::is_on)
+            let asked = agents.as_ref().as_ref().is_ok_and(agents::Hub::is_on);
+            jobs.has_timetable() || in_step || far || open || asked || page.as_ref().as_ref().is_ok_and(portal::Hub::is_on)
         };
         let call = move |what: &str, args: &Value| match what {
             "quit" => {
@@ -109,23 +130,8 @@ fn run(home: &Home, stays: bool, quit: Arc<Notify>) -> Result<(), String> {
                 ends.notify_one();
                 Ok(Value::Null)
             }
-            _ if sync::hub::knows(what) => match &*folders {
-                Ok(hub) => hub.call(what, args),
-                Err(why) => Err(why.clone()),
-            },
-            _ if portal::knows(what) => match &*pages {
-                Ok(page) => page.call(what, args),
-                Err(why) => Err(why.clone()),
-            },
-            _ if offsite::hub::knows(what) => match &*away {
-                Ok(far) => far.call(what, args),
-                Err(why) => Err(why.clone()),
-            },
-            _ if vault::hub::knows(what) => match &*sealed {
-                Ok(vaults) => vaults.call(what, args),
-                Err(why) => Err(why.clone()),
-            },
-            _ => asks.call(what, args),
+            _ if agents::knows(what) => helpers.as_ref().as_ref().map_err(String::clone)?.call(what, args),
+            _ => all(what, args),
         };
         let alone = async {
             loop {

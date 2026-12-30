@@ -1,4 +1,4 @@
-import type { Vault, Backup, Check, Device, Disk, Drive, Ejected, Far, FarWork, HiddenFolder, Holder, Job, Parcel, Rule, Share, State, Who } from "./types";
+import type { AgentDid, Vault, Backup, Check, Device, Disk, Drive, Ejected, Far, FarWork, HiddenFolder, Holder, Job, Parcel, Rule, Share, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -317,6 +317,14 @@ export function diskSays(d: Disk): { title: string; facts: string[]; why: string
   return { title, facts, why: [...d.why, ...noted] };
 }
 export const diskKind = (d: Disk) => [d.spins === null ? "" : d.spins ? "hard disk" : "SSD", d.bus, size(d.size)].filter(Boolean).join(", ");
+
+/** What an agent did, and how it came out. */
+export function agentDid(e: AgentDid): { what: string; how: string; mood: "" | "good" | "bad" } {
+  const how = { looked: "", denied: "turned away", allowed: "you said yes", refused: "you said no", lapsed: "nobody answered", failed: "did not work" }[e.how];
+  const looked: Record<string, string> = { overview: "looked around", jobs: "looked at the copies", saved_copies: "looked at the saved copies" };
+  const what = e.how === "looked" && e.about === "" ? (looked[e.tool] ?? e.tool) : e.how === "looked" && e.tool === "list_folder" ? `looked into ${e.about}` : e.how === "denied" ? `wanted ${e.about}` : e.how === "looked" ? e.about : `asked to ${e.about.charAt(0).toLowerCase()}${e.about.slice(1)}`;
+  return { what: e.times > 1 ? `${what} (${e.times.toLocaleString()} times)` : what, how, mood: e.how === "allowed" ? "good" : e.how === "denied" || e.how === "failed" ? "bad" : "" };
+}
 
 /** The rules of a drive. Empty: there are none. */
 export const ruleSays = (r?: Rule) => (r ? [r.limit > 0 && `at most ${r.limit} MB a second`, r.alone && "one thing at a time", r.verify && "everything is read again"].filter(Boolean).join(", ") : "");

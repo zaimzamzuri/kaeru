@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { asCode, backupSays, day, diskKind, diskSays, drive, ruleSays, ejectSays, every, farPart, farSays, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, smallDay, time, vaultSays, verdict, whoSays, inner, looks } from "./format";
+import { agentDid, asCode, backupSays, day, diskKind, diskSays, drive, ruleSays, ejectSays, every, farPart, farSays, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, smallDay, time, vaultSays, verdict, whoSays, inner, looks } from "./format";
 import type { Vault, Backup, Check, Disk, Far, FarWork, HiddenFolder, Holder, Job, Share, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
@@ -132,6 +132,14 @@ test("a disk that says nothing is not called healthy", () => {
   expect([good.title, good.facts.slice(0, 2), good.facts.length]).toEqual(["Healthy", ["0 °C", "1.0 TB written"], 3]);
   const bad = diskSays({ ...d, health: "failing", why: ["It says itself that it will fail."], errors: { count: 1, last: Date.now(), what: "a block could not be read" } });
   expect([bad.title, bad.why.length, bad.why[1]]).toEqual(["Copy everything off it now", 2, expect.stringMatching(/^Windows noted an error in the last 30 days\. .*: a block could not be read\.$/)]);
+});
+
+test("what an agent did", () => {
+  const did = { at: 0, agent: "A", tool: "overview", about: "", how: "looked" as const, times: 1, job: null };
+  expect(agentDid(did)).toEqual({ what: "looked around", how: "", mood: "" });
+  expect(agentDid({ ...did, tool: "list_folder", about: "E:\\Films", times: 3 }).what).toBe("looked into E:\\Films (3 times)");
+  expect(agentDid({ ...did, tool: "copy", about: "Copy 3 things", how: "refused" })).toEqual({ what: "asked to copy 3 things", how: "you said no", mood: "" });
+  expect(agentDid({ ...did, about: "C:\\x", how: "denied" })).toEqual({ what: "wanted C:\\x", how: "turned away", mood: "bad" });
 });
 
 test("the rules of a drive in words", () => {

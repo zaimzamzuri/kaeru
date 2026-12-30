@@ -32,6 +32,10 @@ export type ClipWishes = {
 export type HideWishes = { start: boolean; lock: boolean; ends: boolean; idle: number };
 export type HiddenFolder = { id: number; path: string; drive: string; is: "hidden" | "shown" | "away" | "gone" | "another" };
 export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean; clipboard: ClipWishes; hide: HideWishes; drives: Record<string, Rule> };
+/** Programs with an AI in them: what they may see, what they ask for, and what they did. */
+export type AgentAsk = { id: number; at: number; until: number; agent: string; title: string; lines: string[]; warn: string };
+export type AgentDid = { at: number; agent: string; tool: string; about: string; how: "looked" | "denied" | "allowed" | "refused" | "lapsed" | "failed"; times: number; job: number | null };
+export type Agents = { on: boolean; folders: { id: number; path: string; may: "look" | "change"; there: boolean }[]; requests: AgentAsk[]; log: AgentDid[]; program: string };
 /** What holds for everything that goes to one drive or comes from it. */
 export type Rule = { limit: number; alone: boolean; verify: boolean };
 /** A copy that has a name. `away`: drives that are not connected. */
@@ -169,6 +173,6 @@ export type Happened =
   | { event: "backup"; backup: Backup } | { event: "backup_gone"; id: number } | { event: "estimate"; estimate: Estimate }
   | { event: "offsite"; backup?: Far; gone?: number } | { event: "vault"; vault?: Vault; gone?: string }
   | { event: "sync"; sync: Sync } | { event: "page"; page: Phone }
-  | { event: "clips" } | { event: "hidden" } | { event: "saved" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
+  | { event: "clips" } | { event: "hidden" } | { event: "saved" } | { event: "agents"; agents: Agents } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "keys"; wrong: string | null } | { event: "quick" } | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

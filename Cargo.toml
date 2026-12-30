@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/offsite", "crates/vault", "crates/link", "crates/service", "crates/cli", "apps/desktop/src-tauri"]
+members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/offsite", "crates/vault", "crates/agents", "crates/link", "crates/service", "crates/cli", "apps/desktop/src-tauri"]
 # The window needs the system's web view and is built when the app is put together: cargo build -p desktop
-default-members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/offsite", "crates/vault", "crates/link", "crates/service", "crates/cli"]
+default-members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/offsite", "crates/vault", "crates/agents", "crates/link", "crates/service", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,7 @@ link = { path = "crates/link" }
 portal = { path = "crates/portal" }
 offsite = { path = "crates/offsite" }
 vault = { path = "crates/vault" }
+agents = { path = "crates/agents" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }

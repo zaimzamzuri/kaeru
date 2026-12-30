@@ -13,6 +13,10 @@
 - **Kaeru tests and repairs no disk.** It asks, and reads what Windows noted.
 - **A speed limit holds for writing,** not for reading a copy again afterwards.
 - **A saved copy starts when you click it,** not by itself at a time. For that there are backups.
+- **What keeps an agent inside its folders is Kaeru, and only for what it asks Kaeru.** An agent that can also start programs or open files by itself can do all of that without Kaeru. That is up to the settings of the agent.
+- **The name of an agent is the one it gives itself.** Nobody can prove it.
+- **An agent sees the names, sizes and times of files in its folders,** and with a checksum it can tell whether a file is one that it knows. It does not see what is in them.
+- **On a Mac and on Linux agents can look around and ask for an offsite backup,** and nothing else yet. There the answer is given with `kaeru agents allow`, at a keyboard.
 - **Backups come by themselves only while Kaeru runs.** Turn on *Start with Windows* for that. A backup that was due while the computer was off comes as soon as it can.
 - **A backup sees that a file has changed by its size and its time.** A program that changes a file and puts its old time back, as VeraCrypt can do with its containers, is not noticed.
 - **Files that another program holds open** are not in a backup in their newest state, for example Outlook's while it runs. The last version that could be read stays, and Kaeru names them.

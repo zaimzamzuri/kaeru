@@ -27,6 +27,7 @@ pub const HELP: &str = r"Kaeru copies large files so that a copy goes on after a
   kaeru backup                   all backups. kaeru backup help shows how to make them and how to restore
   kaeru offsite                  sealed backups far away: another disk, a server or S3 storage. kaeru offsite help
   kaeru vault                    folders that are really locked with a password. kaeru vault help shows how
+  kaeru agents                   what AI agents may see and ask for. kaeru agents help shows how
   kaeru sync                     folders that stay the same on your computers. kaeru sync help shows how
   kaeru send                     files or the clipboard, once to another computer. kaeru send help shows how
   kaeru phone                    your folders on your phone, in its browser. kaeru phone help shows how

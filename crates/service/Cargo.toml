@@ -10,6 +10,7 @@ name = "kaeru-service"
 path = "src/main.rs"
 
 [dependencies]
+agents.workspace = true
 engine.workspace = true
 link.workspace = true
 offsite.workspace = true

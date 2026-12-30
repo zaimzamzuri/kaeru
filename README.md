@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, sealed backups somewhere else, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, a vault with a real lock, checking files and folders, finding duplicates, seeing who uses a file, how healthy your disks are, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, sealed backups somewhere else, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, a vault with a real lock, a door for AI agents that asks you first, checking files and folders, finding duplicates, seeing who uses a file, how healthy your disks are, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -25,6 +25,7 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Says who is in the way.** Which programs use a file, a folder or a whole drive, and one click to close them. A program without a window is only ended after a second click.
 - **Removes drives safely.** Kaeru pauses its own copies first and goes on when the drive is back. If Windows says no, you see why.
 - **Puts folders out of sight.** Drop a folder, and Explorer does not show it any more. One click brings it back, and it is hidden again when Kaeru starts, the screen is locked, Windows ends or nobody is there, as you like. This is order and no lock; the lock is the vault.
+- **Lets AI agents help, and asks you first.** Claude Code and other programs that speak MCP can look into the folders that you choose, check files, and ask for a copy, a move or a backup. You read in the window what would happen, and nothing starts before your yes. They never see what is in a file, your clipboard or your vaults, and nothing there deletes anything. Everything they did is in a list. It is off until you turn it on.
 - **Has again what you copied.** Texts, links, pictures and files, found by typing a few letters, in a small list that `Win+Shift+V` opens over any program. It is off until you turn it on, stays on this computer, and is sealed for your Windows account. What password managers copy is left out, and what looks like a password is hidden.
 - **Asks about names that are taken,** at the end, while everything else goes on. Or it follows a rule: keep, replace, keep the newer one, keep both.
 
@@ -66,6 +67,15 @@ kaeru send --clipboard --to Laptop
 kaeru phone on
 kaeru phone share D:\photos --may add
 kaeru phone code
+kaeru agents on
+kaeru agents share D:\work
+kaeru agents share F:\archive --may change
+```
+
+An agent finds Kaeru with this in its settings, where its MCP servers are. The window shows it with the right path to copy:
+
+```
+"kaeru": { "command": "C:\\…\\Kaeru\\bin\\kaeru.exe", "args": ["mcp"] }
 ```
 
 `Kaeru.exe --background` starts without a window. *Start with Windows* and *Kaeru in Explorer's menu* ("Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both) are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes them out of Windows again and shows every folder that Kaeru has hidden.

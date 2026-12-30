@@ -74,6 +74,8 @@ pub struct Shell {
     pub page: Mutex<Option<String>>,
     theme: Mutex<String>,
     notify: AtomicBool,
+    /// The newest request of an agent that was spoken of.
+    asked: std::sync::atomic::AtomicI64,
     pub ending: AtomicBool,
     /// The service ends too.
     pub with_service: AtomicBool,
@@ -323,6 +325,7 @@ impl Shell {
             page: Mutex::default(),
             theme: Mutex::new("system".into()),
             notify: AtomicBool::new(true),
+            asked: std::sync::atomic::AtomicI64::new(0),
             ending: AtomicBool::new(false),
             with_service: AtomicBool::new(false),
         }
@@ -417,6 +420,21 @@ impl Shell {
             && app.get_webview_window(WINDOW).is_none()
         {
             tray::say(app, title, &text);
+        }
+    }
+
+    /// An agent waits for an answer. This is said whatever the settings are, because without it nobody would ever answer.
+    pub fn agents(&self, app: &AppHandle, agents: &Value) {
+        let open = agents["requests"].as_array().map_or(&[][..], Vec::as_slice);
+        let last = open.iter().filter_map(|r| r["id"].as_i64()).max().unwrap_or(0);
+        if last <= self.asked.fetch_max(last, Ordering::SeqCst) || app.get_webview_window(WINDOW).is_some() {
+            return;
+        }
+        let one = open.iter().max_by_key(|r| r["id"].as_i64());
+        if let Some(one) = one {
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+            let title = format!("{} asks for your yes", text(&one["agent"]));
+            tray::say(app, &title, &format!("{}. Open Kaeru to answer.", text(&one["title"])));
         }
     }
 

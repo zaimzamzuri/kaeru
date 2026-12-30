@@ -467,3 +467,171 @@ fn a_vault_with_real_programs() {
     let again = place.command(&["vault", "take", "1", "--to", "to"]).output().unwrap();
     assert!(String::from_utf8_lossy(&again.stderr).contains("--if-exists"), "it asks what to do with a taken name");
 }
+
+/// A program with an AI in it, as Kaeru sees it: it starts `kaeru mcp` and writes lines.
+struct Agent {
+    child: std::process::Child,
+    hears: std::sync::mpsc::Receiver<Value>,
+}
+
+impl Agent {
+    fn new(place: &Place) -> Agent {
+        use std::io::BufRead;
+        use std::process::Stdio;
+        let mut command = place.command(&["mcp"]);
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let (tell, hears) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                let message = serde_json::from_str(&line).unwrap_or_else(|_| panic!("this is no message: {line}"));
+                let _ = tell.send(message);
+            }
+        });
+        Agent { child, hears }
+    }
+    fn say(&mut self, line: &str) {
+        use std::io::Write;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+    fn hear(&self) -> Value {
+        self.hears.recv_timeout(Duration::from_secs(20)).expect("an answer")
+    }
+    /// In the protocol of today, in which every question says everything.
+    fn ask(&mut self, id: i64, method: &str, mut params: Value) {
+        params["_meta"] = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": "Test agent", "version": "1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        self.say(&serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string());
+    }
+    fn tool(&mut self, id: i64, name: &str, args: Value) -> Value {
+        self.ask(id, "tools/call", serde_json::json!({ "name": name, "arguments": args }));
+        let came = self.hear();
+        assert_eq!(came["id"], id, "{came:#}");
+        came["result"]["structuredContent"].clone()
+    }
+}
+
+impl Place {
+    /// What the window would say. The command line says yes only for somebody at a keyboard.
+    fn user(&self, what: &str, args: Value) -> Value {
+        let home = link::Home::of(&self.at("data")).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let (client, _events) = link::Client::connect(&home).await.unwrap();
+            client.call(what, args).await.unwrap()
+        })
+    }
+    fn waits(&self, many: usize) -> Value {
+        let began = Instant::now();
+        loop {
+            let view = self.user("agents", serde_json::json!({}));
+            if view["requests"].as_array().unwrap().len() == many {
+                return view;
+            }
+            assert!(began.elapsed() < Duration::from_secs(10), "{view:#}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[test]
+fn an_agent_looks() {
+    use serde_json::json;
+    let place = Place::new();
+    std::fs::write(place.at("from/a.txt"), "frog").unwrap();
+    let mut agent = Agent::new(&place);
+    agent.ask(1, "server/discover", json!({}));
+    let found = agent.hear();
+    assert_eq!(
+        (&found["result"]["supportedVersions"][0], &found["result"]["resultType"]),
+        (&json!("2026-07-28"), &json!("complete"))
+    );
+    agent.ask(2, "tools/list", json!({}));
+    let tools = agent.hear();
+    let names: Vec<_> =
+        tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!((names[0], names.contains(&"copy")), ("overview", cfg!(windows)));
+    assert_eq!(agent.tool(3, "overview", json!({}))["error"], "switched_off");
+    for words in [&["agents", "on"][..], &["agents", "share", "from"]] {
+        assert!(place.kaeru(words).status.success());
+    }
+    assert!(agent.tool(4, "overview", json!({}))["folders"][0]["path"].as_str().unwrap().ends_with("from"));
+    let folder = place.at("from");
+    assert_eq!(agent.tool(5, "list_folder", json!({ "path": folder }))["entries"][0]["size"], 4);
+    assert_eq!(agent.tool(6, "list_folder", json!({ "path": place.at("to") }))["error"], "not_allowed");
+    // What is no message, no method and no tool.
+    agent.say("frog");
+    assert_eq!(agent.hear()["error"]["code"], -32700);
+    agent.say(r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#);
+    assert_eq!(agent.hear()["error"]["code"], -32602);
+    agent.ask(8, "resources/list", json!({}));
+    assert_eq!(agent.hear()["error"]["code"], -32601);
+    agent.ask(9, "tools/call", json!({ "name": "clip_text", "arguments": { "id": 1 } }));
+    assert_eq!(agent.hear()["error"]["code"], -32602);
+    // The older protocol begins with a greeting.
+    agent.say(r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Old","version":"1"}}}"#);
+    let hello = agent.hear();
+    assert_eq!((&hello["id"], &hello["result"]["protocolVersion"]), (&json!("a"), &json!("2025-06-18")));
+    agent.say(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    agent.say(r#"{"jsonrpc":"2.0","id":"b","method":"tools/call","params":{"name":"overview"}}"#);
+    let old = agent.hear();
+    assert_eq!(
+        (&old["id"], &old["result"]["isError"], old["result"].get("resultType")),
+        (&json!("b"), &json!(false), None)
+    );
+    let said = place.kaeru(&["agents"]);
+    let said = String::from_utf8_lossy(&said.stdout);
+    assert!(said.contains("Test agent: list_folder") || said.contains("Test agent: "), "{said}");
+    assert!(said.contains("turned away") && said.contains("Old: overview"), "{said}");
+    // It ends with its agent.
+    drop(agent.child.stdin.take());
+    let began = Instant::now();
+    while agent.child.try_wait().unwrap().is_none() {
+        assert!(began.elapsed() < Duration::from_secs(5), "it stays without anybody");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn an_agent_asks_for_a_copy() {
+    use serde_json::json;
+    let place = Place::new();
+    std::fs::write(place.at("from/a.txt"), "frog").unwrap();
+    for words in [&["agents", "on"][..], &["agents", "share", "from"], &["agents", "share", "to", "--may", "change"]] {
+        assert!(place.kaeru(words).status.success());
+    }
+    let mut agent = Agent::new(&place);
+    let new = json!({ "name": "copy", "arguments": { "from": [place.at("from/a.txt")], "to": place.at("to"), "key": "one" } });
+    agent.ask(1, "tools/call", new.clone());
+    let request = place.waits(1)["requests"][0].take();
+    assert_eq!((&request["agent"], &request["title"]), (&json!("Test agent"), &json!("Copy \"a.txt\" to \"to\"")));
+    // It has no keyboard, so it cannot say yes to itself.
+    let id = request["id"].to_string();
+    assert_eq!(place.kaeru(&["agents", "allow", &id]).status.code(), Some(2));
+    assert!(!place.at("to/a.txt").exists());
+    place.user("agents_answer", json!({ "id": request["id"], "yes": true }));
+    let came = agent.hear()["result"]["structuredContent"].take();
+    let job = came["job"]["id"].as_i64().unwrap_or_else(|| panic!("{came:#}"));
+    let began = Instant::now();
+    while agent.tool(2, "jobs", json!({ "id": job }))["state"] != "completed" {
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+    assert_eq!(std::fs::read_to_string(place.at("to/a.txt")).unwrap(), "frog");
+    // The same question with the same key is answered, and nothing is done again.
+    agent.ask(3, "tools/call", new);
+    assert_eq!(agent.hear()["result"]["structuredContent"]["job"]["id"], job);
+    // Whoever takes a question back takes the request back. So does whoever goes away.
+    let other = json!({ "name": "copy", "arguments": { "from": [place.at("from/a.txt")], "to": place.at("to") } });
+    agent.ask(4, "tools/call", other.clone());
+    place.waits(1);
+    agent.say(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}"#);
+    place.waits(0);
+    agent.ask(5, "tools/call", other);
+    place.waits(1);
+    drop(agent.child.stdin.take());
+    place.waits(0);
+}

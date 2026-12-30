@@ -38,6 +38,11 @@ impl Home {
         Ok(Home { data: platform::data_folder()?, door: format!("kaeru-{user}") })
     }
 
+    /// Notes that lie somewhere else, and the service that keeps them.
+    pub fn of(data: &Path) -> io::Result<Home> {
+        Ok(Home::other(data, &platform::user()?))
+    }
+
     fn other(data: &Path, user: &str) -> Home {
         let data = std::path::absolute(data).unwrap_or_else(|_| data.into());
         // Two places never share a door. FNV-1a, because its result stays the same with every version of Rust.

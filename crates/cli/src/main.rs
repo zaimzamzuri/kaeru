@@ -1,5 +1,6 @@
 //! Kaeru on the command line. It asks the service, exactly as the window does.
 
+mod agents;
 #[cfg(windows)]
 mod backup;
 #[cfg(windows)]
@@ -8,6 +9,7 @@ mod bench;
 mod check;
 #[cfg(windows)]
 mod jobs;
+mod mcp;
 mod offsite;
 mod phone;
 mod send;
@@ -174,6 +176,7 @@ fn main() -> ExitCode {
                 "send" => send::HELP,
                 "offsite" => offsite::HELP,
                 "vault" => vault::HELP,
+                "agents" | "mcp" => agents::HELP,
                 _ => "",
             };
             if help && !about.is_empty() {
@@ -186,6 +189,12 @@ fn main() -> ExitCode {
             }
             let runtime =
                 tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+            if command == "mcp" {
+                // Started and ended by an agent. A line on its output that is no message would confuse it.
+                runtime.block_on(mcp::run())?;
+                runtime.shutdown_background();
+                return Ok(0);
+            }
             runtime.block_on(run(&command, &words))
         }),
     };
@@ -204,10 +213,10 @@ fn main() -> ExitCode {
 
 async fn run(command: &str, words: &Words) -> Result<u8> {
     #[cfg(windows)]
-    let known =
-        ["quit", "sync", "phone", "send", "offsite", "vault"].contains(&command) || jobs::KNOWN.contains(&command);
+    let known = ["quit", "sync", "phone", "send", "offsite", "vault", "agents"].contains(&command)
+        || jobs::KNOWN.contains(&command);
     #[cfg(not(windows))]
-    let known = ["quit", "sync", "phone", "send", "offsite", "vault"].contains(&command);
+    let known = ["quit", "sync", "phone", "send", "offsite", "vault", "agents"].contains(&command);
     if !known {
         return usage(format!("Kaeru does not know \"{command}\"."));
     }
@@ -227,6 +236,9 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
     }
     if command == "offsite" {
         return offsite::run(&client, &mut events, words).await;
+    }
+    if command == "agents" {
+        return agents::run(&client, words).await;
     }
     if command == "vault" {
         return vault::run(&client, &mut events, words).await;
