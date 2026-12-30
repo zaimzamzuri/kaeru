@@ -6,6 +6,8 @@
 
 **[Website, with things to try](https://zaimzamzuri.my/kaeru/)** · **[Download](#download)** · [Backups](#go-back-to-yesterday) · [Sync](#one-pond-for-everything-that-is-yours) · [Phone](#your-folders-on-your-phone-without-an-app) · [Vault](#a-lock-that-hides-even-the-names) · [AI agents](#your-ai-agent-asks-you-say-yes) · [Command line](#the-command-line)
 
+<a href="https://github.com/zaimzamzuri/kaeru/releases/latest"><img src="https://raw.githubusercontent.com/zaimzamzuri/zaimzamzuri/badges/kaeru.svg" alt="The newest version"></a> [![CI](https://github.com/zaimzamzuri/kaeru/actions/workflows/ci.yml/badge.svg)](https://github.com/zaimzamzuri/kaeru/actions/workflows/ci.yml)
+
 </div>
 
 <!-- why: made by readme-art/usp/readme.py -->
@@ -541,3 +543,7 @@ On a Mac and on Linux: `cargo build --release -p service -p cli`. For programs t
 </details>
 
 [How it is built](docs/architecture.md) · [Why it is built like that](docs/decisions) · [Every measurement](docs/benchmarks.md) · [What it does not do](docs/limitations.md)
+
+## Licence
+
+[AGPL-3.0](LICENSE). The parts of others in it, with their licences: [licences.txt](packaging/licences.txt).
