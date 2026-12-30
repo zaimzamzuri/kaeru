@@ -137,6 +137,17 @@ export type Phone = {
   wall: { open: boolean; public: boolean } | null; guests: Guest[]; shared: PhoneShare[];
   code: string | null; code_seconds: number | null; link: string | null; picture: string[] | null;
 };
+/** A readable copy of a file for another program. `held`: the vault should be locked, and these programs still have it open. */
+export type VaultCopy = { id: string; path: string; file: string; held: string[] | null; problem: string };
+export type VaultWork = { what: "add" | "take" | "remove"; name: string; files: number; all_files: number; all: number; done: number; speed: number; left: number | null; began: number; stopping: boolean };
+export type VaultCame = { what: VaultWork["what"]; at: number; problem: string | null; came: { files: number; bytes: number; skipped: number; failed: number; named: [string, string][]; binned: number; stopped: boolean } };
+/** A folder that is really locked. `turn` goes up when something in it changes. */
+export type Vault = {
+  id: string; name: string; path: string; drive: string; here: boolean; added: number; wishes: { lock: boolean; idle: number };
+  state: "locked" | "open" | "closing"; left_open: number | null; turn: number | null; copies: VaultCopy[]; waiting: string[]; work: VaultWork | null; came: VaultCame | null;
+};
+export type VaultNode = { name: string; path: string; kind: "file" | "folder" | "link"; size: number; modified: number };
+export type VaultList = { path: string; all: number; size?: number; nodes: VaultNode[]; cut: boolean; strange: number };
 export type Drive = {
   id: string; root: string; label: string; format: string; kind: string; spins: boolean | null; usb: boolean; size: number; free: number;
   device: { id: string; name: string } | null; jobs: number[];
@@ -147,7 +158,7 @@ export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
   | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
   | { event: "backup"; backup: Backup } | { event: "backup_gone"; id: number } | { event: "estimate"; estimate: Estimate }
-  | { event: "offsite"; backup?: Far; gone?: number }
+  | { event: "offsite"; backup?: Far; gone?: number } | { event: "vault"; vault?: Vault; gone?: string }
   | { event: "sync"; sync: Sync } | { event: "page"; page: Phone }
   | { event: "clips" } | { event: "hidden" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.

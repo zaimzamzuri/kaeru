@@ -33,7 +33,7 @@
 - **The clipboard goes over only while both computers are there.** It takes texts, links and pictures up to 16 MB. What waits for a click is gone when Kaeru ends.
 - **What is copied goes over by itself without a check of what it says,** except for what looks like a password, and that is guessed. Switch it on only for computers that are yours.
 - **On a Mac the clipboard goes over only by hand and only as text,** because Kaeru does not listen to it there.
-- **On a Mac there are only sync, sending, the page for phones and offsite backups,** on the command line. No window, no copying, no backups on a drive with ordinary files, and it does not start by itself after a restart.
+- **On a Mac there are only sync, sending, the page for phones, offsite backups and vaults,** on the command line. No window, no copying, no backups on a drive with ordinary files, and it does not start by itself after a restart.
 - **On Linux there is the same as on a Mac,** without a clipboard. In a container an offsite backup cannot go through `ssh`. It was tried on Debian and Ubuntu, with systemd and in Docker, all in a virtual computer. The programs for ARM64 were only tried in an emulated processor.
 - **On Linux every folder is listened to on its own,** and the system allows only so many (`fs.inotify.max_user_watches`). Beyond that Kaeru looks at everything regularly, says so, and a change goes over later.
 - **Two files on Linux that Windows takes for one,** such as `A.txt` and `a.txt`: the second one stays where it is and is named. The mark "hidden" and the date when a file was made do not arrive there.
@@ -60,6 +60,17 @@
 - **A program can be left out only if Windows still knows it** when something was copied. Some close too quickly for that.
 - **Duplicates are only shown.** Kaeru deletes none of them. Files that are only online are left out, because reading them would download them.
 - **A hidden folder is not protected.** It has the same mark as "Hidden" in its properties. Every program finds it, and so does everyone who lets Explorer show hidden files. Folders are hidden again by themselves only while Kaeru runs.
+- **A vault is no drive.** No other program can look into it. Kaeru shows pictures, films, sounds, PDF files and texts itself, and gives other programs a copy.
+- **That copy can be read while it is there:** by every program of your account, and in Kaeru's folder on the disk. It is deleted when the vault is locked. After a crash, a copy with changes stays until its vault is opened again.
+- **What was deleted can sometimes be brought back from a disk,** on an SSD too: copies, and originals that you put into a vault and then removed. Against that only a disk that is sealed as a whole helps, such as with BitLocker.
+- **An open vault is open.** Whoever sits at your computer then, or has taken over your account, can read it. Locking takes the keys out of memory, but nobody can promise that nothing of them was left anywhere, for example in the page file.
+- **Without its password and its recovery key a vault is lost.** Kaeru stores neither, and nobody can open it another way.
+- **From outside one can see** how many files a vault has, about how large they are, and when they were changed.
+- **A vault notices changed and swapped content, but not a file that was cut off at its end** exactly between two pieces of 32 KB, or a file that was replaced by an older version of itself. That is how its format is.
+- **Older vaults of Cryptomator** (before format 8, or with the older cipher) are not opened. Its own app brings them up to date.
+- **Notepad and some other programs do not hold a file that they show.** Then a vault locks although the text is still in their window. Saving there afterwards does not reach the vault.
+- **On a Mac and on Linux nobody says when the screen is locked,** so a vault locks there only by hand, after a while, and when Kaeru ends. Which program has a copy open is not seen there either.
+- **Do not open a vault on two computers at once and change the same file.** Sync keeps both versions, but the second one has a name that no vault can have. Kaeru says that there is something it cannot read, and shows the folder.
 - **Links and junctions are left out** and named, because following them could go in circles.
 - **Files with holes and compressed files** become ordinary ones and can take more room.
 - **A disk that lies about flushing** can lose more than the last seconds when the power fails. Kaeru finds damage in the last 64 MB before a point by itself. Turn on *Read every copy again* if you want to be certain of all of it.

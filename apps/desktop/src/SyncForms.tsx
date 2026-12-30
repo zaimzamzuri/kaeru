@@ -11,7 +11,11 @@ const WAYS: [SyncWay, string, string][] = [["both", "Both ways", ""], ["send", "
 
 export function Box({ title, close, roomy, children }: { title: string; close: () => void; roomy?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => void box.current?.showModal(), []);
+  useEffect(() => {
+    box.current?.showModal();
+    // The browser would choose the X. Whoever types a space there closes it.
+    box.current?.querySelector<HTMLElement>('[data-first], input:is([type="text"], [type="password"])')?.focus();
+  }, []);
   return (
     <dialog ref={box} onClose={close} aria-labelledby="box" className={roomy ? "roomy" : undefined}>
       <header><h2 id="box">{title}</h2><button className="icon" aria-label="Close" onClick={close}><X size={18} /></button></header>

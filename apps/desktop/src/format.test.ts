@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { asCode, backupSays, day, drive, ejectSays, every, farPart, farSays, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, smallDay, time, verdict, whoSays } from "./format";
-import type { Backup, Check, Far, FarWork, HiddenFolder, Holder, Job, Share, Who } from "./types";
+import { asCode, backupSays, day, drive, ejectSays, every, farPart, farSays, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, smallDay, time, vaultSays, verdict, whoSays, inner, looks } from "./format";
+import type { Vault, Backup, Check, Far, FarWork, HiddenFolder, Holder, Job, Share, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
   expect([0, 999, 1024, 3 * 2 ** 29, 150 * 2 ** 30].map(size)).toEqual(["0 B", "999 B", "1.0 KB", "1.5 GB", "150 GB"]);
@@ -105,4 +105,20 @@ test("a backup far away never says that it is safe while it is not", () => {
   // Never whole before it is.
   expect([farPart(w()), farPart(w({ phase: "looking" })), farPart(w({ what: "learn", phase: "fetching" })), farPart(w({ done: 25 }))]).toEqual([0.999, null, null, 0.25]);
   expect([smallDay(new Date(2026, 11, 22).getTime(), new Date(2026, 11, 30).getTime())[0], smallDay(now)]).toEqual([day(new Date(2026, 11, 22).getTime(), new Date(2026, 11, 30).getTime())[0], "today"]);
+});
+
+test("a vault says how it is", () => {
+  const v: Vault = { id: "a", name: "Private", path: "D:\\Private", drive: "Data (D:)", here: true, added: 0, wishes: { lock: true, idle: 15 }, state: "locked", left_open: null, turn: null, copies: [], waiting: [], work: null, came: null };
+  const says = (more: Partial<Vault>) => { const s = vaultSays({ ...v, ...more }); return [s.mood, s.title, s.about]; };
+  expect(says({})).toEqual(["asleep", "Locked", "D:\\Private"]);
+  expect(says({ here: false })[1]).toBe("Not here");
+  expect(says({ waiting: ["a/b.txt"] })[2]).toBe("A changed copy of b.txt goes into it when you open it");
+  expect(says({ state: "open" })[2]).toBe("Locks by itself after 15 minutes without use and with the screen");
+  expect(says({ state: "open", wishes: { lock: false, idle: 120 } })[2]).toBe("Locks by itself after 2 hours without use");
+  expect(says({ state: "open", wishes: { lock: false, idle: 0 } })[2]).toBe("Stays open until you lock it");
+  const copy = { id: "c", path: "x/letter.docx", file: "", held: ["Word"], problem: "" };
+  expect(says({ state: "closing", copies: [copy] })).toEqual(["asks", "Waits for Word", "letter.docx is still open there. It locks as soon as you close it."]);
+  const work = { what: "add" as const, name: "", files: 1, all_files: 2, all: 2048, done: 1024, speed: 1024, left: 1000, began: 0, stopping: false };
+  expect(says({ state: "open", work })).toEqual(["awake", "Puts files in", "1.0 KB of 2.0 KB, 1.0 KB/s, 1 s left"]);
+  expect([looks("a.JPG"), looks("b.mkv"), looks("c.docx"), looks("d.html"), inner("a/b/c"), inner("c")]).toEqual(["picture", "film", null, "text", "c", "c"]);
 });

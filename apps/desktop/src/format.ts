@@ -1,4 +1,4 @@
-import type { Backup, Check, Device, Drive, Ejected, Far, FarWork, HiddenFolder, Holder, Job, Parcel, Share, State, Who } from "./types";
+import type { Vault, Backup, Check, Device, Drive, Ejected, Far, FarWork, HiddenFolder, Holder, Job, Parcel, Share, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -260,4 +260,45 @@ export function parcelSays(p: Parcel): string {
     case "refused": return p.out ? `${p.name} said no${long}` : `You said no${long}`;
     case "stopped": return `Stopped. ${p.why}`.trim();
   }
+}
+
+const LOOKS: [string, RegExp][] = [
+  ["picture", /\.(jpe?g|png|gif|webp|avif|bmp|ico|svg)$/i],
+  ["film", /\.(mp4|m4v|webm|mov|mkv)$/i],
+  ["sound", /\.(mp3|m4a|ogg|oga|opus|flac|wav)$/i],
+  ["pdf", /\.pdf$/i],
+  ["text", /\.(txt|md|csv|tsv|json|xml|ya?ml|toml|ini|cfg|conf|log|srt|vtt|html?|css|jsx?|tsx?|py|rs|go|java|c|h|cpp|cs|php|rb|sh|bat|ps1|sql|env)$/i],
+];
+export type Looks = "picture" | "film" | "sound" | "pdf" | "text";
+/** How Kaeru can show a file itself. null: only its own program can. */
+export const looks = (name: string) => (LOOKS.find(([, of]) => of.test(name))?.[0] ?? null) as Looks | null;
+
+/** The last part of a path in a vault. */
+export const inner = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** How a vault is, in a few words. */
+export function vaultSays(v: Vault): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
+  const w = v.work;
+  if (w) {
+    const title = w.stopping ? "Stops" : { add: "Puts files in", take: "Brings files out", remove: "Removes files" }[w.what];
+    const left = w.left === null ? "" : `, ${time(w.left)} left`;
+    return { mood: "awake", title, about: w.what === "remove" ? `${w.files.toLocaleString()} so far` : `${size(w.done)} of ${size(w.all)}${w.speed > 0 ? `, ${size(w.speed)}/s` : ""}${left}` };
+  }
+  if (v.state === "closing") {
+    const held = v.copies.filter((c) => c.held);
+    const by = [...new Set(held.flatMap((c) => c.held!))];
+    const wrong = v.copies.find((c) => c.problem);
+    if (wrong) return { mood: "asks", title: "Cannot be locked yet", about: `${inner(wrong.path)} could not go back into it: ${wrong.problem}` };
+    if (held.length === 0) return { mood: "asks", title: "Is about to be locked", about: "" };
+    return { mood: "asks", title: `Waits for ${by.join(", ") || "a program"}`, about: `${held.map((c) => inner(c.path)).join(", ")} ${held.length === 1 ? "is" : "are"} still open there. It locks as soon as you close ${held.length === 1 ? "it" : "them"}.` };
+  }
+  if (v.state === "open") {
+    const { idle, lock } = v.wishes;
+    const alone = idle > 0 ? `after ${idle === 1 ? "a minute" : idle % 60 === 0 ? (idle === 60 ? "an hour" : `${idle / 60} hours`) : `${idle} minutes`} without use` : "";
+    const both = [alone, lock ? "with the screen" : ""].filter(Boolean).join(" and ");
+    return { mood: "happy", title: "Open", about: both ? `Locks by itself ${both}` : "Stays open until you lock it" };
+  }
+  if (!v.here) return { mood: "asleep", title: "Not here", about: `Is ${v.drive} connected, and the vault still in ${v.path}?` };
+  if (v.waiting.length > 0) return { mood: "asks", title: "Locked", about: `${v.waiting.length === 1 ? `A changed copy of ${inner(v.waiting[0])} goes` : `Changed copies of ${v.waiting.length} files go`} into it when you open it` };
+  return { mood: "asleep", title: "Locked", about: v.path };
 }

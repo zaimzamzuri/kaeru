@@ -7,6 +7,7 @@ mod frame;
 mod quick;
 mod shell;
 mod tray;
+mod vault;
 
 use link::{Client, Home};
 use quick::Quick;
@@ -156,6 +157,17 @@ fn open_firewall() -> Result<(), String> {
     let page = ["/name", "Microsoft.WindowsFirewall", "/page", "pageConfigureApps"];
     let mut command = std::process::Command::new(system.join("System32\\control.exe"));
     command.args(page).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// Opens a copy from a vault in its program. Only from the folder where those copies are, whatever is asked.
+#[tauri::command]
+async fn open_copy(home: State<'_, Home>, path: PathBuf) -> Result<(), String> {
+    let ours = home.data.join(platform::LENT);
+    let whole = !path.components().any(|c| c == std::path::Component::ParentDir);
+    if !whole || path.parent().and_then(Path::parent) != Some(&*ours) || !path.is_file() {
+        return Err(format!("{} is no copy from a vault.", path.display()));
+    }
+    platform::open_in_its_program(&path).map_err(|e| e.to_string())
 }
 
 /// Opens the folder of a file, with the file chosen in it.
@@ -368,9 +380,11 @@ fn start() -> Result<i32, String> {
             open_folder,
             open_firewall,
             show_file,
+            open_copy,
             first_page,
             quick_close
         ])
+        .register_asynchronous_uri_scheme_protocol(vault::SCHEME, vault::answer)
         .on_menu_event(|app, event| shell::chosen(app, event.id().as_ref()))
         .build(tauri::generate_context!())
         .map_err(|e| format!("The window could not be prepared: {e}"))?;

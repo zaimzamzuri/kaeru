@@ -12,6 +12,7 @@
        crates/sync       other computers (only when switched on)
        crates/portal     the page for phones (only when switched on)
        crates/offsite    sealed backups somewhere else (only when there is one)
+       crates/vault      folders with a real lock (only when there is one)
        crates/platform   Windows, macOS, Linux: files, disks, clipboard
 ```
 
@@ -21,6 +22,7 @@
 | `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
 | `crates/sync` | the same folder on several computers, and what is sent once: `hub` looks after everything (`hub/send` files, `hub/clip` the clipboard), `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
 | `crates/portal` | the page for phones: `hub` looks after everything, `door` is the web server, `guests` knows who is let in, `places` keeps everybody inside the shared folders, `put` takes files in, `page` is what the phone shows |
+| `crates/vault` | folders with a real lock: `keys` and `file` are the format, `tree` is where everything lies, `moves` brings things in and out, `lent` looks after copies for other programs, `hub` opens and locks |
 | `crates/offsite` | sealed backups somewhere else: `hub` looks after everything, `run` makes a date, `back` brings files home, `notes` knows what is there, `list` is what a date says, `store` are the kinds of places, `place` is what lies there for people |
 | `crates/link` | the pipe and its messages |
 | `crates/service` | the program that owns the jobs |

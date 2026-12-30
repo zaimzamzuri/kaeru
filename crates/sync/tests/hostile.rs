@@ -4,6 +4,7 @@ mod lab;
 
 use lab::Pc;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use sync::greet;
 use sync::key::Identity;
 use sync::line::{Receiver, Sender};
@@ -153,7 +154,12 @@ fn numbers_that_cannot_be_right() {
     ] {
         let end = offer(&pc, &list);
         assert!(!end["why"].as_str().unwrap().is_empty() && end["here_files"] == 0, "{list:?}: {end}");
-        assert_eq!(pc.tree().len(), 0);
+        // Whoever still worked on it cleans up when it ends.
+        let until = Instant::now() + Duration::from_secs(5);
+        while !pc.tree().is_empty() {
+            assert!(Instant::now() < until, "{:?}", pc.tree());
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 

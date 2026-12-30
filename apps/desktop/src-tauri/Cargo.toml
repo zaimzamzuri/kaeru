@@ -13,6 +13,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", default-features = false, features = [] }
 
 [dependencies]
+data-encoding.workspace = true
 engine.workspace = true
 link.workspace = true
 platform.workspace = true

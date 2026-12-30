@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ClipboardList, History, MonitorSmartphone, Settings as Gear, ShieldCheck, Smartphone, Wrench } from "lucide-react";
+import { ArrowLeftRight, ClipboardList, History, LockKeyhole, MonitorSmartphone, Settings as Gear, ShieldCheck, Smartphone, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackupPage } from "./BackupPage";
 import { Backups } from "./Backups";
@@ -16,11 +16,12 @@ import { PhonePage } from "./Phone";
 import { SyncPage } from "./Sync";
 import { type Tool, Tools } from "./Tools";
 import { Transfers } from "./Transfers";
-import type { Backup, Check, Far, Job, Phone, Settings as Wishes, Sync, Who } from "./types";
+import type { Backup, Check, Far, Job, Phone, Settings as Wishes, Sync, Vault, Who } from "./types";
+import { Vaults } from "./Vault";
 
-type Name = "transfers" | "backups" | "sync" | "phone" | "check" | "clipboard" | "tools" | "settings";
-export type Page = { name: Name } | { name: "job" | "backup" | "far"; id: number };
-const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["backups", "Backups", History], ["sync", "Sync", MonitorSmartphone], ["phone", "Phone", Smartphone], ["check", "Check", ShieldCheck], ["clipboard", "Clipboard", ClipboardList], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
+type Name = "transfers" | "backups" | "sync" | "phone" | "vault" | "check" | "clipboard" | "tools" | "settings";
+export type Page = { name: Name; vault?: string } | { name: "job" | "backup" | "far"; id: number };
+const PAGES = [["transfers", "Transfers", ArrowLeftRight], ["backups", "Backups", History], ["sync", "Sync", MonitorSmartphone], ["phone", "Phone", Smartphone], ["vault", "Vault", LockKeyhole], ["check", "Check", ShieldCheck], ["clipboard", "Clipboard", ClipboardList], ["tools", "Tools", Wrench], ["settings", "Settings", Gear]] as const;
 /** Runs something the user asked for, and says so if it does not work. */
 export type Try = (work: () => Promise<unknown>) => Promise<boolean>;
 
@@ -30,6 +31,7 @@ export function App() {
   const [backups, setBackups] = useState<Map<number, Backup>>(new Map());
   /** The backups far away. */
   const [fars, setFars] = useState<Map<number, Far>>(new Map());
+  const [vaults, setVaults] = useState<Vault[]>([]);
   const [sync, setSync] = useState<Sync | null>(null);
   const [phone, setPhone] = useState<Phone | null>(null);
   /** The folders of a backup that somebody is about to make. */
@@ -64,7 +66,7 @@ export function App() {
 
   const load = useCallback(async () => {
     try {
-      const [all, saved, seen, who, wishes, here, others, page, away] = await Promise.all([ask<Job[]>("jobs"), ask<Backup[]>("backups"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system(), ask<Sync>("sync_view"), ask<Phone>("page_view"), ask<Far[]>("offsite")]);
+      const [all, saved, seen, who, wishes, here, others, page, away, locked] = await Promise.all([ask<Job[]>("jobs"), ask<Backup[]>("backups"), ask<Check[]>("checks"), ask<Who | null>("who_view"), ask<Wishes>("settings"), system(), ask<Sync>("sync_view"), ask<Phone>("page_view"), ask<Far[]>("offsite"), ask<Vault[]>("vault")]);
       setJobs(new Map(all.map((j) => [j.id, j])));
       setBackups(new Map(saved.map((b) => [b.id, b])));
       setChecks(new Map(seen.map((c) => [c.id, c])));
@@ -72,6 +74,7 @@ export function App() {
       setSync(others);
       setPhone(page);
       setFars(new Map(away.map((f) => [f.id, f])));
+      setVaults(locked);
       setSettings(wishes);
       setKeysWrong(here.keys_wrong);
       setAway(null);
@@ -94,6 +97,7 @@ export function App() {
       else if (e.event === "backup") setBackups((all) => new Map(all).set(e.backup.id, e.backup));
       else if (e.event === "backup_gone") setBackups((all) => new Map([...all].filter(([id]) => id !== e.id)));
       else if (e.event === "offsite") setFars((all) => { const next = new Map(all); if (e.backup) next.set(e.backup.id, e.backup); else next.delete(e.gone!); return next; });
+      else if (e.event === "vault") setVaults((all) => { const { vault, gone } = e; return !vault ? all.filter((v) => v.id !== gone) : all.some((v) => v.id === vault.id) ? all.map((v) => (v.id === vault.id ? vault : v)) : [...all, vault]; });
       else if (e.event === "sync") setSync(e.sync);
       else if (e.event === "page") setPhone(e.page);
       else if (e.event === "check") setChecks((all) => new Map(all).set(e.check.id, e.check));
@@ -154,6 +158,7 @@ export function App() {
             {title}
             {name === "transfers" && waits > 0 && <em aria-label={`${waits} need your answer`}>{waits}</em>}
             {name === "sync" && others > 0 && <em aria-label={`${others} wait for you`}>{others}</em>}
+            {name === "vault" && vaults.some((v) => v.state !== "locked") && <i title="A vault is open" />}
             {name === "backups" && troubles > 0 && <em aria-label={`${troubles} need a look`}>{troubles}</em>}
           </button>
         ))}
@@ -178,6 +183,8 @@ export function App() {
           sync && <SyncPage sync={sync} attempt={attempt} drop={drop} />
         ) : page.name === "phone" ? (
           phone && <PhonePage phone={phone} backups={shelf} attempt={attempt} drop={drop} />
+        ) : page.name === "vault" ? (
+          <Vaults vaults={vaults} at={page.vault ?? null} go={(id) => setPage(id ? { name: "vault", vault: id } : { name: "vault" })} attempt={attempt} drop={drop} />
         ) : page.name === "check" ? (
           <Checks checks={[...checks.values()]} attempt={attempt} drop={drop} />
         ) : page.name === "clipboard" ? (
@@ -197,7 +204,7 @@ export function App() {
       {over && (
         <div className="over">
           <Frog mood="happy" width={96} />
-          <b>{shelves.current ? "Let go to back up" : page.name === "sync" ? "Let go to send or share" : page.name === "phone" ? "Let go to share" : page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : page.name === "tools" && tool === "duplicates" ? "Let go to look for duplicates" : page.name === "tools" && tool === "hidden" ? "Let go to hide" : "Let go to copy"}</b>
+          <b>{shelves.current ? "Let go to back up" : page.name === "sync" ? "Let go to send or share" : page.name === "phone" ? "Let go to share" : page.name === "vault" ? (vaults.some((v) => v.id === page.vault && v.state === "open") ? "Let go to put it in" : "Open a vault first") : page.name === "check" ? "Let go to check" : page.name === "tools" && tool === "in_use" ? "Let go to see who uses it" : page.name === "tools" && tool === "duplicates" ? "Let go to look for duplicates" : page.name === "tools" && tool === "hidden" ? "Let go to hide" : "Let go to copy"}</b>
         </div>
       )}
       <div className="toast" role="alert" hidden={!wrong}>

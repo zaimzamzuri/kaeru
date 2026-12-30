@@ -16,7 +16,9 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | Sending files and the clipboard once to another of your computers | **done**, on a Mac only texts of the clipboard and only by hand ([decision 12](decisions/0012-sent-once.md)) |
 | Sync, sending and the page for phones on a Linux server | **done**, with systemd or as a container ([decision 13](decisions/0013-linux-for-servers.md)) |
 | Sealed backups somewhere else: S3 storage, a server with `ssh`, another folder | **done**, our own on the published format `age` ([decision 14](decisions/0014-a-backup-somewhere-else.md)); not tried with a real S3 provider yet |
-| A vault, control for AI agents | planned |
+| A vault with a real lock, in the format of Cryptomator | **done** ([decision 15](decisions/0015-a-vault.md)); without a virtual drive |
+| Saved copy jobs, how healthy a disk is | planned |
+| Control for AI agents | planned |
 
 ## What it will not be
 

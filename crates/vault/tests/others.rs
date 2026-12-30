@@ -40,7 +40,9 @@ fn same(vault: &Path, clear: &Path) {
 /// Made with Cryptomator's own program, version 0.7.1, and what went in beside it.
 #[test]
 fn cryptomators_own_opens_here() {
-    let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cryptomator");
+    // Another computer may have built this program.
+    let own = std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR").into());
+    let at = PathBuf::from(own).join("tests/cryptomator");
     same(&at.join("vault"), &at.join("clear"));
 }
 

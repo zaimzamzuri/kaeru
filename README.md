@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, sealed backups somewhere else, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, sealed backups somewhere else, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, a vault with a real lock, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -15,13 +15,14 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Keeps folders the same on your computers.** They talk straight to each other in your own network, sealed, without an account or a server. Connect them once with a code, share a folder, and see how many GB go which way and how long that takes before you press Start. What is replaced is kept as an old version, and what was changed on two computers is kept twice. It is off until you turn it on. This part also runs on a Mac, and on a Linux server that is always there.
 - **Sends something once.** Drop files on the window, choose a computer, and they are on their way. The other side is asked first and says where they go. Nothing there is replaced, and after a break it goes on where it was. What you copied goes the same way: with a click, or by itself between computers where you switch that on. What looks like a password never goes by itself.
 - **Opens your folders on your phone.** The phone needs no app: its browser opens a page of this computer, only in your own network and sealed. Point its camera at a picture once. You choose the folders and what may be done in each: look and fetch, also bring files, or change everything. Photos, films and music play right there, several files come as one archive, and a file on its way goes on after a break. Backups can be opened too, date by date, only to look and fetch. It is off until you turn it on.
+- **Locks what is private.** A vault is a folder in which everything is sealed with your password, every name too. Look at pictures, films, PDF files and texts right in the window, without anything readable on the disk. Other programs get a copy that goes back in when you save, and away when you lock. It locks by itself when nobody uses it or the screen is locked, and waits if a program still has something open. It has the format of Cryptomator, so its free apps open it on phones too.
 - **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
 - **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
 - **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
 - **Finds what is there twice.** Files with the same content in any folders and drives, compared byte for byte by their BLAKE3 sums, the largest first, with the room they take. It only shows them and deletes nothing.
 - **Says who is in the way.** Which programs use a file, a folder or a whole drive, and one click to close them. A program without a window is only ended after a second click.
 - **Removes drives safely.** Kaeru pauses its own copies first and goes on when the drive is back. If Windows says no, you see why.
-- **Puts folders out of sight.** Drop a folder, and Explorer does not show it any more. One click brings it back, and it is hidden again when Kaeru starts, the screen is locked, Windows ends or nobody is there, as you like. This is order and no lock.
+- **Puts folders out of sight.** Drop a folder, and Explorer does not show it any more. One click brings it back, and it is hidden again when Kaeru starts, the screen is locked, Windows ends or nobody is there, as you like. This is order and no lock; the lock is the vault.
 - **Has again what you copied.** Texts, links, pictures and files, found by typing a few letters, in a small list that `Win+Shift+V` opens over any program. It is off until you turn it on, stays on this computer, and is sealed for your Windows account. What password managers copy is left out, and what looks like a password is hidden.
 - **Asks about names that are taken,** at the end, while everything else goes on. Or it follows a rule: keep, replace, keep the newer one, keep both.
 
@@ -48,6 +49,9 @@ kaeru backup restore 1 latest work\plan.docx --to D:\back
 kaeru offsite estimate D:\work --at ssh://me@server/~/backup
 kaeru offsite new D:\work --at ssh://me@server/~/backup --every 1440
 kaeru offsite restore 1 latest work\plan.docx --to D:\back
+kaeru vault new D:\Private
+kaeru vault add 1 D:\letters --bin
+kaeru vault lock
 kaeru sync on
 kaeru sync code
 kaeru sync share D:\work Laptop
@@ -64,7 +68,7 @@ Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no 
 
 ## On a Mac
 
-There Kaeru keeps folders the same, with your Windows computers and with other Macs, sends files and texts to them (`kaeru send help`), has the page for phones (`kaeru phone help`), and makes offsite backups (`kaeru offsite help`). Nothing else yet: no window, no copying, no backups on a drive. Put `kaeru-service` into a folder and `kaeru-cli` as `kaeru` into a folder `bin` inside it.
+There Kaeru keeps folders the same, with your Windows computers and with other Macs, sends files and texts to them (`kaeru send help`), has the page for phones (`kaeru phone help`), makes offsite backups (`kaeru offsite help`), and has vaults (`kaeru vault help`). Nothing else yet: no window, no copying, no backups on a drive. Put `kaeru-service` into a folder and `kaeru-cli` as `kaeru` into a folder `bin` inside it.
 
 ```
 kaeru sync on

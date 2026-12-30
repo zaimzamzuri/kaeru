@@ -19,4 +19,8 @@ export const openFolder = (path: string) => tauri.core.invoke<null>("open_folder
 export const openFirewall = () => tauri.core.invoke<null>("open_firewall");
 /** Opens its folder in Explorer, with the file chosen in it. */
 export const showFile = (path: string) => tauri.core.invoke<null>("show_file", { path });
+/** Opens a copy from a vault in the program that belongs to it. Nothing else can be opened with this. */
+export const openCopy = (path: string) => tauri.core.invoke<null>("open_copy", { path });
+/** Where a file of an open vault can be looked at. It comes straight out of the service and is never written down. */
+export const inVault = (id: string, path: string) => `http://vault.localhost/${id}/${path.split("/").map(encodeURIComponent).join("/")}`;
 export const hear = (what: (e: Happened) => void) => tauri.event.listen("kaeru", (e) => what(e.payload));
