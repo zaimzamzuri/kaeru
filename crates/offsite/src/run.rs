@@ -11,6 +11,7 @@ use engine::breaks;
 use engine::leave::Leave;
 use platform::{Stamp, long};
 use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -109,6 +110,8 @@ struct Walk {
     unread: HashMap<String, String>,
     fresh: Vec<Fresh>,
     online: u64,
+    /// Links that cannot be taken along.
+    links: u64,
 }
 
 /// What is counted and written while several read.
@@ -220,7 +223,7 @@ impl Run<'_> {
             named: Vec::new(),
         });
         let mut walk = self.walk(&desk)?;
-        out.last.online = walk.online;
+        (out.last.online, out.last.links) = (walk.online, walk.links);
         self.show.phase(Phase::Sending);
         breaks::here("walked");
         let fresh = std::mem::take(&mut walk.fresh);
@@ -366,7 +369,7 @@ impl Run<'_> {
             if meta.is_dir() {
                 self.walk_folder(n, &root.name, &at, &leave, &mut walk, desk)?;
             } else {
-                self.one(n, root.name.clone(), platform::stamp(&meta), &mut walk, desk)?;
+                self.one(n, root.name.clone(), &meta, &mut walk, desk)?;
             }
         }
         if here == 0 {
@@ -401,7 +404,7 @@ impl Run<'_> {
                     continue;
                 }
             };
-            self.folder(&path, platform::look(&at).ok(), desk)?;
+            self.folder(&path, std::fs::symlink_metadata(long(&at)).ok(), desk)?;
             walk.seen.insert(number(&path));
             for entry in list {
                 let file = entry.file_name();
@@ -425,40 +428,59 @@ impl Run<'_> {
                     }
                 };
                 if platform::is_link(&meta) {
-                    continue;
-                }
-                if meta.is_dir() {
+                    self.link(path, &full, &meta, walk, desk)?;
+                } else if meta.is_dir() {
                     open.push((path, full));
                 } else if meta.is_file() {
-                    self.one(n, path, platform::stamp(&meta), walk, desk)?;
+                    self.one(n, path, &meta, walk, desk)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn folder(&self, path: &str, stamp: Option<Stamp>, desk: &Mutex<Desk>) -> Result<()> {
+    fn folder(&self, path: &str, meta: Option<Metadata>, desk: &Mutex<Desk>) -> Result<()> {
         let known = self.notes.file(self.b.id, path)?;
-        let stamp = Stamp { size: 0, ..stamp.or(known.as_ref().map(|k| k.stamp)).unwrap_or(NO_STAMP) };
-        if known.as_ref().is_some_and(|k| k.folder && k.stamp == stamp) {
+        let looks = meta.map(|m| (platform::stamp(&m), platform::mode_of(&m)));
+        let (stamp, mode) = looks.or(known.as_ref().map(|k| (k.stamp, k.mode))).unwrap_or((NO_STAMP, 0));
+        let stamp = Stamp { size: 0, ..stamp };
+        if known.as_ref().is_some_and(|k| k.folder && (k.stamp, k.mode) == (stamp, mode)) {
             return Ok(());
         }
         // Its time changes with everything in it. That alone is no reason for a new date.
         let new = known.is_none_or(|k| !k.folder);
-        let known = Known { path: path.into(), folder: true, stamp, sum: None, parts: Vec::new(), old: String::new() };
+        let known = Known { folder: true, sum: None, ..plain(path, stamp, mode) };
         self.write_down(desk, known, new.then(Since::default))
     }
 
-    /// A file as the walk finds it.
-    fn one(&self, root: usize, path: String, stamp: Stamp, walk: &mut Walk, desk: &Mutex<Desk>) -> Result<()> {
+    /// It is noted where it leads. Nobody goes there.
+    fn link(&self, path: String, at: &Path, meta: &Metadata, walk: &mut Walk, desk: &Mutex<Desk>) -> Result<()> {
+        let Some(link) = platform::leads_to(at) else {
+            // Pipes and sockets are nothing that could be kept.
+            walk.links += u64::from(meta.file_type().is_symlink());
+            return Ok(());
+        };
         self.show.files.fetch_add(1, Ordering::Relaxed);
+        walk.seen.insert(number(&path));
         let known = self.notes.file(self.b.id, &path)?.filter(|k| !k.folder);
+        if known.is_some_and(|k| k.link == link) {
+            return Ok(());
+        }
+        let known = Known { link, ..plain(&path, Stamp { size: 0, ..platform::stamp(meta) }, 0) };
+        self.write_down(desk, known, Some(Since { files: 1, ..Since::default() }))
+    }
+
+    /// A file as the walk finds it.
+    fn one(&self, root: usize, path: String, meta: &Metadata, walk: &mut Walk, desk: &Mutex<Desk>) -> Result<()> {
+        self.show.files.fetch_add(1, Ordering::Relaxed);
+        let (stamp, mode) = (platform::stamp(meta), platform::mode_of(meta));
+        let known = self.notes.file(self.b.id, &path)?.filter(|k| !k.folder && k.link.is_empty());
         let same = known.as_ref().is_some_and(|k| k.stamp.same_content(&stamp, false))
             && known.as_ref().is_some_and(|k| k.old.is_empty());
         if same && self.notes.has_all(self.b.id, &known.as_ref().map_or(Vec::new(), |k| k.parts.clone()))? {
             walk.seen.insert(number(&path));
-            if let Some(known) = known.filter(|k| k.stamp != stamp) {
-                self.write_down(desk, Known { stamp, ..known }, None)?;
+            if let Some(known) = known.filter(|k| (k.stamp, k.mode) != (stamp, mode)) {
+                self.write_down(desk, Known { stamp, mode, ..known }, None)?;
             }
             return Ok(());
         }
@@ -601,7 +623,8 @@ impl Run<'_> {
         match self.read(one, send)? {
             Got::File(new) => {
                 let before = self.notes.file(id, &one.path)?;
-                let same = before.is_some_and(|b| !b.folder && b.sum == new.sum && b.old.is_empty());
+                let same =
+                    before.is_some_and(|b| !b.folder && b.link.is_empty() && b.sum == new.sum && b.old.is_empty());
                 let more = Since { files: 1, bytes: new.stamp.size, gone: 0 };
                 self.write_down(desk, *new, (!same).then_some(more))
             }
@@ -636,8 +659,8 @@ impl Run<'_> {
     fn read(&self, one: &Fresh, send: &Send) -> Result<Got> {
         for _ in 0..3 {
             let Some(full) = self.full(one.root, &one.path) else { return Ok(Got::Gone) };
-            let before = match platform::look(&full) {
-                Ok(stamp) => stamp,
+            let (before, mode) = match std::fs::symlink_metadata(long(&full)) {
+                Ok(meta) => (platform::stamp(&meta), platform::mode_of(&meta)),
                 Err(e) if is_gone(&e) => return Ok(Got::Gone),
                 Err(e) => return Ok(Got::Not(e.to_string())),
             };
@@ -664,15 +687,7 @@ impl Run<'_> {
             let after = platform::look(&full);
             if size == before.size && after.is_ok_and(|a| a.size == before.size && a.modified == before.modified) {
                 let sum = Some(*whole.finalize().as_bytes());
-                let path = one.path.clone();
-                return Ok(Got::File(Box::new(Known {
-                    path,
-                    folder: false,
-                    stamp: before,
-                    sum,
-                    parts: sums,
-                    old: String::new(),
-                })));
+                return Ok(Got::File(Box::new(Known { sum, parts: sums, ..plain(&one.path, before, mode) })));
             }
         }
         Ok(Got::Not("It was changed again and again while it was read.".into()))
@@ -792,6 +807,12 @@ impl Run<'_> {
     }
 }
 
+/// A file of which only this is known so far.
+fn plain(path: &str, stamp: Stamp, mode: u32) -> Known {
+    let (path, sum) = (path.into(), Some(*blake3::hash(b"").as_bytes()));
+    Known { path, folder: false, stamp, sum, parts: Vec::new(), mode, link: String::new(), old: String::new() }
+}
+
 const NO_STAMP: Stamp = Stamp { size: 0, modified: 0, created: 0, attributes: 16 };
 
 /// Why a file is not read to its end.
@@ -897,8 +918,7 @@ impl Lines<'_> {
             self.packs.extend(spots.iter().map(|s| s.0));
             let parts =
                 spots.iter().zip(&known.parts).map(|((_, pack, spot), sum)| Part::new(pack, *spot, sum)).collect();
-            let line = list::line(&known.path, known.folder, &known.stamp, known.sum.as_ref(), parts, &known.old);
-            self.line.extend(line);
+            self.line.extend(list::line(known, parts));
             if !known.folder {
                 (self.head.files, self.head.bytes) = (self.head.files + 1, self.head.bytes + known.stamp.size);
             }

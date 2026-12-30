@@ -87,6 +87,29 @@ pub fn columns() -> Option<usize> {
     (answer == 0 && size.ws_col > 0).then_some(usize::from(size.ws_col).max(20))
 }
 
+/// As long as it lives, what is typed is not shown.
+pub struct Unseen(libc::termios);
+
+/// Only where somebody types.
+pub fn unseen() -> io::Result<Unseen> {
+    // SAFETY: zeros are a valid beginning, and the structures live as long as the calls.
+    unsafe {
+        let mut now: libc::termios = zeroed();
+        worked(libc::tcgetattr(0, &mut now))?;
+        let mut hidden = now;
+        hidden.c_lflag &= !libc::ECHO;
+        worked(libc::tcsetattr(0, libc::TCSAFLUSH, &hidden))?;
+        Ok(Unseen(now))
+    }
+}
+
+impl Drop for Unseen {
+    fn drop(&mut self) {
+        // SAFETY: it is what the system gave.
+        unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &self.0) };
+    }
+}
+
 /// Milliseconds since 1970 as people here read them, with the summer time of that day.
 pub fn local(ms: i64) -> Local {
     let seconds = ms.div_euclid(1000);

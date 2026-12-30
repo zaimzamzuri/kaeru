@@ -20,7 +20,8 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Console::{
-    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    SetConsoleMode, SetStdHandle,
 };
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken};
@@ -64,6 +65,28 @@ unsafe fn name_of(sid: *mut c_void) -> io::Result<String> {
         let out = read(std::slice::from_raw_parts(text, end));
         LocalFree(text.cast());
         Ok(out)
+    }
+}
+
+/// As long as it lives, what is typed is not shown.
+pub struct Unseen(u32);
+
+/// Only where somebody types.
+pub fn unseen() -> io::Result<Unseen> {
+    let mut now = 0;
+    // SAFETY: the number lives as long as the calls, and without a console they only say no.
+    unsafe {
+        let input = GetStdHandle(STD_INPUT_HANDLE);
+        worked(GetConsoleMode(input, &mut now))?;
+        worked(SetConsoleMode(input, now & !ENABLE_ECHO_INPUT))?;
+    }
+    Ok(Unseen(now))
+}
+
+impl Drop for Unseen {
+    fn drop(&mut self) {
+        // SAFETY: it is what Windows gave.
+        unsafe { SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), self.0) };
     }
 }
 

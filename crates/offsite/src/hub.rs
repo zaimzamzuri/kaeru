@@ -1102,6 +1102,7 @@ fn browse(date: &Date, path: &str, search: &str, (from, most): (usize, usize)) -
         size: u64,
         modified: i64,
         old: Option<String>,
+        link: Option<String>,
     }
     let search = search.trim().to_lowercase();
     let start = if path.is_empty() { String::new() } else { format!("{path}\\") };
@@ -1126,6 +1127,7 @@ fn browse(date: &Date, path: &str, search: &str, (from, most): (usize, usize)) -
         seen.modified = people(item.stamp.modified);
         seen.size += item.stamp.size;
         seen.old = Some(item.old.clone()).filter(|o| !o.is_empty());
+        seen.link = Some(item.link.clone()).filter(|l| !l.is_empty());
     }
     let all = found.len();
     let list: Vec<Seen> = found.into_values().skip(from).take(most).collect();
@@ -1210,6 +1212,8 @@ fn known_as(item: &crate::list::Item) -> crate::notes::Known {
         stamp: item.stamp,
         sum: (!item.folder).then_some(item.sum),
         parts: item.parts.iter().map(|p| p.2).collect(),
+        mode: item.mode,
+        link: item.link.clone(),
         old: item.old.clone(),
     }
 }

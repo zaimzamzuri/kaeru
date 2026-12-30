@@ -20,6 +20,7 @@ pub const ALONE_HELP: &str = r"Kaeru keeps folders the same on several computers
 
   kaeru sync                     how it is right now
   kaeru sync help                everything about it: connecting computers, sharing folders, wishes
+  kaeru offsite                  sealed backups far away: another disk, a server or S3 storage. kaeru offsite help
   kaeru send                     files or the clipboard, once to another computer. kaeru send help shows how
   kaeru phone                    your folders on your phone, in its browser. kaeru phone help shows how
   kaeru quit                     end the service in the background. It goes on the next time
@@ -27,7 +28,7 @@ pub const ALONE_HELP: &str = r"Kaeru keeps folders the same on several computers
   --json                         answers for programs, one JSON value on each line
 
 So that it is always there, also after a restart: kaeru-service stay, started by systemd or in a container.
-Copying, backups and the window are only there on Windows so far.
+Copying, dated backups on a drive and the window are only there on Windows so far.
 ";
 
 pub const HELP: &str = r"Your computers talk straight to each other, sealed. There is no account and no server in between.

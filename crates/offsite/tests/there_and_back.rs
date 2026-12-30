@@ -556,3 +556,45 @@ fn how_much_and_how_long() {
     assert_eq!((&view["speed"], view["time"].as_i64()), (&json!(1_000_000), Some(5242)), "{view:#}");
     assert_eq!(pc.there(), []);
 }
+
+/// A server is not whole without them.
+#[cfg(unix)]
+#[test]
+fn links_and_who_may_read_it_come_back() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let mut pc = Pc::new(dir.path(), "Server");
+    let may = |at: &Path, mode: u32| std::fs::set_permissions(at, PermissionsExt::from_mode(mode)).unwrap();
+    let mode = |at: &Path| std::fs::symlink_metadata(at).unwrap().permissions().mode() & 0o7777;
+    pc.write("run.sh", "#!/bin/sh");
+    pc.write("closed/key.pem", "secret");
+    pc.write("other/a.txt", "a");
+    may(&pc.at("run.sh"), 0o755);
+    may(&pc.at("closed/key.pem"), 0o400);
+    may(&pc.at("closed"), 0o500);
+    symlink("other", pc.at("folder link")).unwrap();
+    symlink("/nowhere/at all", pc.at("leads nowhere")).unwrap();
+    let first = pc.backup(by_hand());
+    assert_eq!((&first["problem"], &first["dates"][0]["files"]), (&json!(""), &json!(5)), "{first:#}");
+    std::fs::remove_file(pc.at("folder link")).unwrap();
+    symlink("closed", pc.at("folder link")).unwrap();
+    let second = pc.good();
+    assert_eq!(second["dates"][0]["new_files"], 1);
+    assert_eq!(dates(&pc.good()).len(), 2, "nothing is new");
+
+    pc.ask("offsite_unlock", json!({ "id": 1, "password": PASSWORD }));
+    let to = dir.path().join("back");
+    for (date, leads) in [(&dates(&second)[1], "other"), (&dates(&second)[0], "closed")] {
+        let to = to.join(leads);
+        let came = pc.restore(date, &[], &to);
+        assert_eq!((&came["done"]["files"], &came["done"]["failed"]), (&json!(5), &json!(0)), "{came:#}");
+        let at = |name: &str| to.join("work").join(name);
+        assert_eq!(std::fs::read_link(at("folder link")).unwrap(), Path::new(leads));
+        assert_eq!(std::fs::read_link(at("leads nowhere")).unwrap(), Path::new("/nowhere/at all"));
+        assert_eq!([mode(&at("run.sh")), mode(&at("closed")), mode(&at("closed/key.pem"))], [0o755, 0o500, 0o400]);
+        // Once more: everything is there already.
+        assert_eq!(pc.restore(date, &[], &to)["done"]["there"], 5);
+        may(&at("closed"), 0o700);
+    }
+    may(&pc.at("closed"), 0o700);
+}

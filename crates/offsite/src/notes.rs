@@ -60,6 +60,8 @@ pub struct Last {
     pub note: String,
     /// So many files are only in a cloud and were left out.
     pub online: u64,
+    /// So many links could not be taken along.
+    pub links: u64,
 }
 
 /// What is different from the last date. It is counted over several runs if one was interrupted.
@@ -110,6 +112,10 @@ pub struct Known {
     /// None: a folder.
     pub sum: Option<Sum>,
     pub parts: Vec<Sum>,
+    /// Who may read, write and run it. Only on a Mac and on Linux.
+    pub mode: u32,
+    /// Where it leads, if it is a link.
+    pub link: String,
     /// The date that has this version, if a newer one could not be read.
     pub old: String,
 }
@@ -145,7 +151,7 @@ CREATE TABLE IF NOT EXISTS parts(backup INTEGER NOT NULL, sum BLOB NOT NULL, pac
 CREATE INDEX IF NOT EXISTS parts_of ON parts(pack);
 CREATE TABLE IF NOT EXISTS files(backup INTEGER NOT NULL, path TEXT NOT NULL, folder INTEGER NOT NULL, size INTEGER NOT NULL,
   modified INTEGER NOT NULL, created INTEGER NOT NULL, attributes INTEGER NOT NULL, sum BLOB, parts BLOB NOT NULL,
-  old TEXT NOT NULL, PRIMARY KEY(backup, path)) WITHOUT ROWID;
+  old TEXT NOT NULL, mode INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY(backup, path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dates(backup INTEGER NOT NULL, date TEXT NOT NULL, head TEXT NOT NULL, packs BLOB NOT NULL,
   pinned INTEGER NOT NULL, there INTEGER NOT NULL, broken INTEGER NOT NULL, PRIMARY KEY(backup, date)) WITHOUT ROWID;
 PRAGMA user_version = 1;";
@@ -196,18 +202,34 @@ fn known_of(r: &Row) -> rusqlite::Result<Known> {
         sum: r.get_ref(6)?.as_blob_or_null()?.map(sum_of),
         parts: r.get_ref(7)?.as_blob()?.as_chunks::<32>().0.to_vec(),
         old: r.get(8)?,
+        mode: r.get(9)?,
+        link: r.get(10)?,
     })
 }
 
-const FILE: &str = "path, folder, size, modified, created, attributes, sum, parts, old";
+const FILE: &str = "path, folder, size, modified, created, attributes, sum, parts, old, mode, link";
 const BACKUP: &str = "id, token, name, roots, place, secret, public, key, marker, wishes, created, tried, done, looked,
     problem, vain, last, since";
 
 fn put_file(db: &Connection, id: i64, k: &Known) -> rusqlite::Result<()> {
     let s = &k.stamp;
-    let mut put = db.prepare_cached("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?)")?;
+    let mut put = db.prepare_cached("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")?;
     let (size, modified, created) = (s.size as i64, s.modified as i64, s.created as i64);
-    put.execute(params![id, k.path, k.folder, size, modified, created, s.attributes, k.sum, k.parts.concat(), k.old])?;
+    let parts = k.parts.concat();
+    put.execute(params![
+        id,
+        k.path,
+        k.folder,
+        size,
+        modified,
+        created,
+        s.attributes,
+        k.sum,
+        parts,
+        k.old,
+        k.mode,
+        k.link
+    ])?;
     Ok(())
 }
 
@@ -612,6 +634,8 @@ mod tests {
             stamp,
             sum: Some(one),
             parts: vec![one, two],
+            mode: 0o750,
+            link: "there".into(),
             old: String::new(),
         };
         let folder = Known { folder: true, sum: None, parts: Vec::new(), ..file("a") };

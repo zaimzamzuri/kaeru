@@ -3,6 +3,7 @@
 //! parts of the list are. Nothing else is needed to bring everything back.
 
 use crate::cut::{Spot, Sum};
+use crate::notes::Known;
 use crate::seal::Marker;
 use crate::{hex, unhex};
 use platform::Stamp;
@@ -77,6 +78,12 @@ struct Line {
     sum: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parts: Vec<Part>,
+    /// Who may read, write and run it, as Unix counts that. Only from a Mac and from Linux.
+    #[serde(default, skip_serializing_if = "is_none")]
+    mode: u64,
+    /// It is a link, and leads there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    link: String,
     /// The date from which this version is, because the one of that moment could not be read.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     old: String,
@@ -96,6 +103,10 @@ pub struct Item {
     pub sum: Sum,
     /// The number of a pack in `Date::packs`, the place in it, and the checksum of the part.
     pub parts: Vec<(u32, Spot, Sum)>,
+    /// Zero: nobody has noted it.
+    pub mode: u32,
+    /// Where it leads, if it is a link.
+    pub link: String,
     pub old: String,
 }
 
@@ -107,18 +118,21 @@ pub struct Date {
     pub items: Vec<Item>,
 }
 
-/// One line of the list, with its end. `parts` are named by their packs.
-pub fn line(path: &str, folder: bool, stamp: &Stamp, sum: Option<&Sum>, parts: Vec<Part>, old: &str) -> Vec<u8> {
+/// One line of the list, with its end. `parts` are those of the file, named by their packs.
+pub fn line(known: &Known, parts: Vec<Part>) -> Vec<u8> {
+    let stamp = &known.stamp;
     let line = Line {
-        path: path.into(),
-        folder,
-        size: if folder { 0 } else { stamp.size },
+        path: known.path.clone(),
+        folder: known.folder,
+        size: if known.folder { 0 } else { stamp.size },
         modified: stamp.modified,
         created: stamp.created,
         attributes: stamp.attributes.into(),
-        sum: sum.filter(|_| parts.len() != 1).map(|s| hex(s)).unwrap_or_default(),
+        sum: known.sum.as_ref().filter(|_| parts.len() != 1).map(|s| hex(s)).unwrap_or_default(),
         parts,
-        old: old.into(),
+        mode: known.mode.into(),
+        link: known.link.clone(),
+        old: known.old.clone(),
     };
     let mut out = serde_json::to_vec(&line).unwrap_or_default();
     out.push(b'\n');
@@ -192,7 +206,7 @@ fn read_line(line: &[u8], packs: &mut Vec<String>, numbers: &mut HashMap<String,
         raw += u64::from(own);
         parts.push((number, Spot { at, size, raw: own }, unhex(&sum).ok_or_else(odd)?));
     }
-    if raw != line.size {
+    if raw != line.size || line.link.contains('\0') {
         return Err(odd());
     }
     let sum = match (&parts[..], line.sum.as_str()) {
@@ -202,7 +216,8 @@ fn read_line(line: &[u8], packs: &mut Vec<String>, numbers: &mut HashMap<String,
     };
     let (size, modified, created) = (line.size, line.modified, line.created);
     let stamp = Stamp { size, modified, created, attributes: line.attributes as u32 };
-    Ok(Item { path: line.path, folder: line.folder, stamp, sum, parts, old: line.old })
+    let mode = line.mode as u32;
+    Ok(Item { path: line.path, folder: line.folder, stamp, sum, parts, mode, link: line.link, old: line.old })
 }
 
 /// The name of a pack becomes a part of a path at the place.
@@ -252,12 +267,30 @@ mod tests {
         let (pack, sum) = ("ab".repeat(32), [7; 32]);
         let spot = Spot { at: 5, size: 3, raw: 3 };
         let part = || Part::new(&pack, spot, &sum);
-        let mut text = line("work", true, &stamp(4096), None, Vec::new(), "");
-        text.extend(line(r"work\ä.txt", false, &stamp(3), Some(&sum), vec![part()], ""));
-        text.extend(line(r"work\b", false, &stamp(6), Some(&[8; 32]), vec![part(), part()], "2026-12-30_14-30-05"));
-        text.extend(line(r"work\none", false, &stamp(0), Some(blake3::hash(b"").as_bytes()), Vec::new(), ""));
+        let file = |path: &str, size: u64, sum: Option<Sum>| Known {
+            path: path.into(),
+            folder: sum.is_none(),
+            stamp: stamp(size),
+            sum,
+            parts: Vec::new(),
+            mode: 0,
+            link: String::new(),
+            old: String::new(),
+        };
+        let none = Some(*blake3::hash(b"").as_bytes());
+        let mut text = line(&file("work", 4096, None), Vec::new());
+        text.extend(line(&file(r"work\ä.txt", 3, Some(sum)), vec![part()]));
+        let old = Known { old: "2026-12-30_14-30-05".into(), ..file(r"work\b", 6, Some([8; 32])) };
+        text.extend(line(&old, vec![part(), part()]));
+        text.extend(line(&file(r"work\none", 0, none), Vec::new()));
+        let link = Known { link: "../there".into(), mode: 0o755, ..file(r"work\z", 0, none) };
+        text.extend(line(&link, Vec::new()));
         let all = date(&text).unwrap();
-        assert_eq!((all.packs.len(), all.items.len()), (1, 4));
+        assert_eq!((all.packs.len(), all.items.len()), (1, 5));
+        assert_eq!(
+            (all.items[4].link.as_str(), all.items[4].mode, all.items[3].link.as_str()),
+            ("../there", 0o755, "")
+        );
         assert!(all.items[0].folder && all.items[0].stamp.size == 0 && !all.items[1].folder);
         assert_eq!((all.items[1].path.as_str(), all.items[1].sum, all.items[1].parts.len()), (r"work\ä.txt", sum, 1));
         assert_eq!((all.items[2].sum, all.items[2].parts[1].1, all.items[2].old.len()), ([8; 32], spot, 19));
@@ -270,13 +303,13 @@ mod tests {
         };
         assert!(cut(&text[..text.len() - 1]).is_err() && cut(&text).is_err());
         for path in [r"..\x", r"work\..\..\x", "/etc/x", r"\x", "", r"work\\x", "work/x", r"work\."] {
-            assert!(date(&line(path, false, &stamp(0), None, Vec::new(), "")).is_err(), "{path}");
+            assert!(date(&line(&file(path, 0, none), Vec::new())).is_err(), "{path}");
         }
         for pack in ["../../x", "AB", ""] {
             let bad = Part::new(pack, spot, &sum);
-            assert!(date(&line("x", false, &stamp(3), None, vec![bad], "")).is_err(), "{pack}");
+            assert!(date(&line(&file("x", 3, None), vec![bad])).is_err(), "{pack}");
         }
-        assert!(date(&line("x", false, &stamp(4), None, vec![part()], "")).is_err(), "less than it should be");
+        assert!(date(&line(&file("x", 4, none), vec![part()])).is_err(), "less than it should be");
     }
 
     #[test]

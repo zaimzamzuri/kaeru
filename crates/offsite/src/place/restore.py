@@ -44,7 +44,7 @@ class Backup:
 
 
 def bring_back(backup, date, to, only):
-    head, folders = backup.date(date), []
+    head, folders, links = backup.date(date), [], []
     lines = b"".join(backup.part(*part) for part in head["parts"]).splitlines()
     for item in map(json.loads, lines):
         names = item["path"].split("\\")
@@ -55,9 +55,12 @@ def bring_back(backup, date, to, only):
         path, time = to.joinpath(*names), max(0, item["modified"] // 10_000_000 - 11_644_473_600)
         if item.get("folder"):
             path.mkdir(parents=True, exist_ok=True)
-            folders.append((path, time))
+            folders.append((path, time, item.get("mode")))
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
+        if "link" in item:
+            links.append((path, item["link"]))
+            continue
         try:
             with open(path, "xb") as file:
                 for part in item.get("parts", []):
@@ -66,9 +69,18 @@ def bring_back(backup, date, to, only):
             print("is there already:", path)
             continue
         os.utime(path, (time, time))
+        if "mode" in item:
+            os.chmod(path, item["mode"])
         print(path)
-    for path, time in reversed(folders):
+    for path, leads in links:
+        if os.name == "nt" or os.path.lexists(path):
+            print("a link to", leads, "was not made:", path)
+        else:
+            os.symlink(leads, path)
+    for path, time, mode in reversed(folders):
         os.utime(path, (time, time))
+        if mode:
+            os.chmod(path, mode)
 
 
 def main():

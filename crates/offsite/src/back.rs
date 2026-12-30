@@ -260,6 +260,9 @@ impl Restore<'_> {
     /// Some(true): the same file. Some(false): another one. None: nothing.
     fn is_there(&self, item: &Item, to: &Path) -> Result<Option<bool>> {
         let Ok(meta) = std::fs::symlink_metadata(long(to)) else { return Ok(None) };
+        if !item.link.is_empty() {
+            return Ok(Some(platform::leads_to(to).as_ref() == Some(&item.link)));
+        }
         if !meta.is_file() || meta.len() != item.stamp.size {
             return Ok(Some(false));
         }
@@ -272,7 +275,7 @@ impl Restore<'_> {
 
     pub fn run(&self, chosen: &[String]) -> Result<Back> {
         let (mut out, mut open) = (Back::default(), Vec::<Open>::new());
-        let mut folders = Vec::new();
+        let (mut folders, mut links) = (Vec::new(), Vec::new());
         self.show.phase(Phase::Looking);
         let fail = |out: &mut Back, path: &str, why: String| {
             out.failed += 1;
@@ -303,6 +306,10 @@ impl Restore<'_> {
                 }
                 (Some(false), IfThere::Both) => to = beside(&to, &self.date.head.date),
                 (Some(false), IfThere::Replace) | (None, _) => {}
+            }
+            if !item.link.is_empty() {
+                links.push((n, to));
+                continue;
             }
             let mut part = to.clone().into_os_string();
             part.push(".kaeru-part");
@@ -363,9 +370,20 @@ impl Restore<'_> {
             }
             return Err(trouble);
         }
-        // The innermost first, because every change in a folder gives it another time.
+        // Links come after everything else, so that no file goes through one of them.
+        for (n, to) in &links {
+            let item = &self.date.items[*n];
+            let made = to.parent().map_or(Ok(()), |folder| std::fs::create_dir_all(long(folder)));
+            match made.and_then(|()| platform::lead(to, &item.link, self.if_there == IfThere::Replace)) {
+                Ok(()) => out.files += 1,
+                Err(e) => fail(&mut out, &item.path, e.to_string()),
+            }
+        }
+        // The innermost first, because every change in a folder gives it another time, and in some nothing may be changed.
         for (n, to) in folders.iter().rev() {
-            let _ = platform::set_folder_times(to, &self.date.items[*n].stamp);
+            let item = &self.date.items[*n];
+            let _ = platform::set_folder_times(to, &item.stamp);
+            let _ = platform::set_mode(to, item.mode);
         }
         Ok(out)
     }
@@ -390,8 +408,12 @@ impl Restore<'_> {
             )));
         }
         for file in open {
+            let item = &self.date.items[file.item];
             let new = platform::open_part(&file.part, platform::Way::Usual, true);
-            if let Err(e) = new.and_then(|f| f.set_len(self.date.items[file.item].stamp.size)) {
+            // What only its owner may read is not open to others while it comes.
+            let mode = if item.mode == 0 { 0 } else { 0o600 };
+            let new = new.and_then(|f| platform::set_mode(&file.part, mode).map(|()| f));
+            if let Err(e) = new.and_then(|f| f.set_len(item.stamp.size)) {
                 *locked(&file.why) = Some(e.to_string());
             }
         }
@@ -447,6 +469,7 @@ impl Restore<'_> {
         platform::settle(&part).map_err(text)?;
         platform::finish(&part, &item.stamp).map_err(text)?;
         drop(part);
+        platform::set_mode(&file.part, item.mode).map_err(text)?;
         let replace = self.if_there == IfThere::Replace;
         if replace && let Ok(meta) = std::fs::symlink_metadata(long(&file.to)) {
             if meta.is_dir() {

@@ -60,6 +60,34 @@ pub fn is_link(meta: &Metadata) -> bool {
     !meta.is_file() && !meta.is_dir()
 }
 
+/// Who may read, write and run it. The marks for running it as somebody else are not taken along, because nobody notes whose
+/// it was.
+pub fn mode_of(meta: &Metadata) -> u32 {
+    meta.mode() & 0o777
+}
+
+/// Zero: nobody has noted it.
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    if mode == 0 { Ok(()) } else { std::fs::set_permissions(path, PermissionsExt::from_mode(mode & 0o777)) }
+}
+
+/// Where a link leads, as it is written in it. None: it is not a link, or nobody can write this down.
+pub fn leads_to(path: &Path) -> Option<String> {
+    std::fs::read_link(path).ok()?.into_os_string().into_string().ok()
+}
+
+/// Makes a link. It takes the place of what is there only with `replace`.
+pub fn lead(from: &Path, to: &str, replace: bool) -> io::Result<()> {
+    if !replace {
+        return std::os::unix::fs::symlink(to, from);
+    }
+    let mut part = from.as_os_str().to_os_string();
+    part.push(".kaeru-part");
+    let _ = std::fs::remove_file(&part);
+    std::os::unix::fs::symlink(to, &part)?;
+    std::fs::rename(&part, from)
+}
+
 /// Only its name is on this computer. Reading it would download it.
 pub fn is_online_only(attributes: u32) -> bool {
     attributes & ONLINE != 0

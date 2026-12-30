@@ -135,6 +135,24 @@ pub fn is_link(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
+/// Only Mac and Linux know it.
+pub fn mode_of(_: &std::fs::Metadata) -> u32 {
+    0
+}
+
+pub fn set_mode(_: &Path, _: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// Making links takes the rights of an administrator here, so they are not taken along.
+pub fn leads_to(_: &Path) -> Option<String> {
+    None
+}
+
+pub fn lead(_: &Path, to: &str, _: bool) -> io::Result<()> {
+    Err(io::Error::other(format!("It is a link to {to}. Kaeru makes links only on a Mac and on Linux.")))
+}
+
 /// Only its name is on this computer. Reading it would download it.
 pub fn is_online_only(attributes: u32) -> bool {
     attributes & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN) != 0

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 engine.workspace = true
 link.workspace = true
+offsite.workspace = true
 platform.workspace = true
 portal.workspace = true
 serde_json.workspace = true
