@@ -3,7 +3,8 @@
 //! Nothing listens before the user switches it on. Then it shows the folders that they shared and nothing else, and only to
 //! devices that they let in with a code.
 
-pub mod cert;
+pub mod back;
+mod cert;
 pub mod change;
 pub mod door;
 pub mod files;
@@ -13,7 +14,7 @@ pub mod keep;
 pub mod places;
 pub mod put;
 
-pub use hub::{Hub, Setup};
+pub use hub::{Ask, Hub, Setup, knows};
 
 use std::sync::{Mutex, MutexGuard};
 

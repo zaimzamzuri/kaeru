@@ -9,7 +9,7 @@ import type { Device, Offer, Share, Sync, SyncWay, SyncWishes } from "./types";
 type Asked = { attempt: Try; close: () => void };
 const WAYS: [SyncWay, string, string][] = [["both", "Both ways", ""], ["send", "Only send", "What the others change does not come here."], ["take", "Only take", "What you change here does not go to the others."]];
 
-function Box({ title, close, roomy, children }: { title: string; close: () => void; roomy?: boolean; children: ReactNode }) {
+export function Box({ title, close, roomy, children }: { title: string; close: () => void; roomy?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => void box.current?.showModal(), []);
   return (

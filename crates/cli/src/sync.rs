@@ -20,6 +20,7 @@ pub const ALONE_HELP: &str = r"Kaeru keeps folders the same on several computers
 
   kaeru sync                     how it is right now
   kaeru sync help                everything about it: connecting computers, sharing folders, wishes
+  kaeru phone                    your folders on your phone, in its browser. kaeru phone help shows how
   kaeru quit                     end the service in the background. It goes on the next time
 
   --json                         answers for programs, one JSON value on each line

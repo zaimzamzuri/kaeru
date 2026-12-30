@@ -1,5 +1,5 @@
 //! New folders, other names, other places, and what has to go. Nothing is ever overwritten or deleted here: what goes is moved
-//! into `.kaeru\old` of its folder, and stays there for a month.
+//! to the Recycle Bin, or into `.kaeru\old` of its folder, where it stays for a month.
 
 use crate::places::{No, Root};
 use std::path::{Path, PathBuf};
@@ -80,13 +80,17 @@ pub fn shift(from: &Root, told: &str, to: &Root, folder: &str) -> Result<Moved, 
     Ok(Moved::Done)
 }
 
-/// Out of sight, but still there.
-pub fn remove(root: &Root, told: &str) -> Result<(), No> {
+/// Out of sight, but still there. Whether it is in the Recycle Bin, and not in Kaeru's own folder.
+pub fn remove(root: &Root, told: &str, bin: bool) -> Result<bool, No> {
     if told.is_empty() {
         return Err(No::Bad);
     }
     let at = root.find(told)?;
-    put_away(root, told, &at)
+    // Not every drive has a bin, and what is too large for one would be gone for good. Then it is kept here.
+    if bin && platform::to_bin(&at).is_ok() && !is_there(&at) {
+        return Ok(true);
+    }
+    put_away(root, told, &at).map(|()| false)
 }
 
 pub fn put_away(root: &Root, told: &str, at: &Path) -> Result<(), No> {
@@ -139,10 +143,10 @@ mod tests {
         assert_eq!(shift(&r1, "a", &r2, ""), Ok(Moved::Done));
         assert_eq!(std::fs::read_to_string(two.join("a/Z.txt")).unwrap(), "x");
         // What is removed is still there, also a second time in the same minute.
-        remove(&r1, "y.txt").unwrap();
+        remove(&r1, "y.txt", false).unwrap();
         std::fs::write(one.join("y.txt"), "y again").unwrap();
-        remove(&r1, "y.txt").unwrap();
-        remove(&r2, "a").unwrap();
+        remove(&r1, "y.txt", false).unwrap();
+        remove(&r2, "a", false).unwrap();
         assert!(!one.join("y.txt").exists() && !two.join("a").exists());
         let old = |of: &Path| {
             std::fs::read_dir(of.join(".kaeru/old")).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>()
@@ -150,6 +154,10 @@ mod tests {
         let kept: usize = old(&one).iter().map(|d| std::fs::read_dir(d).unwrap().count()).sum();
         assert_eq!(kept, 2);
         assert_eq!(std::fs::read_to_string(old(&two)[0].join("a/Z.txt")).unwrap(), "x");
-        assert!(remove(&r1, "").is_err() && remove(&r1, ".kaeru").is_err() && remove(&r1, "gone").is_err());
+        assert!(
+            remove(&r1, "", false).is_err()
+                && remove(&r1, ".kaeru", false).is_err()
+                && remove(&r1, "gone", false).is_err()
+        );
     }
 }

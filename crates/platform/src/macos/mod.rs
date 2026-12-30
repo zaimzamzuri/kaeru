@@ -36,6 +36,17 @@ pub const IN_USE: &[i32] = &[libc::EBUSY, libc::ETXTBSY];
 pub const NO_ROOM: &[i32] = &[libc::ENOSPC, libc::EDQUOT];
 pub const NOT_EMPTY: &[i32] = &[libc::ENOTEMPTY, libc::EEXIST];
 
+/// The Finder's bin can only be asked through the Finder's own way of doing things, which is not built yet.
+pub const HAS_BIN: bool = false;
+pub fn to_bin(_: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Its firewall is off unless somebody has switched it on, and then it asks by itself.
+pub fn gate(_: &Path, _: u16) -> Option<crate::Gate> {
+    None
+}
+
 /// Here every path is taken as it is.
 pub fn long(path: &Path) -> PathBuf {
     path.into()

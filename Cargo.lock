@@ -2590,6 +2590,7 @@ name = "portal"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "engine",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3182,6 +3183,7 @@ dependencies = [
  "engine",
  "link",
  "platform",
+ "portal",
  "serde_json",
  "sync",
  "tokio",

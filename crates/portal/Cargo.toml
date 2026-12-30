@@ -25,5 +25,8 @@ zip.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+engine.workspace = true
+
 [lints]
 workspace = true

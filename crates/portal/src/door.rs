@@ -1,5 +1,6 @@
 //! The door: TLS, HTTP, and one question before every answer. Who is it, may they, and does it really come from Kaeru's own page?
 
+use crate::back::Back;
 use crate::change::{self, Moved};
 use crate::files::{self, Part};
 use crate::hub::Inner;
@@ -227,7 +228,7 @@ fn words(value: &Value) -> Response<Out> {
     out
 }
 
-fn text<'a>(head: &'a HeaderMap, name: impl header::AsHeaderName) -> &'a str {
+fn text(head: &HeaderMap, name: impl header::AsHeaderName) -> &str {
     head.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default()
 }
 
@@ -340,13 +341,13 @@ async fn route(hub: &Arc<Inner>, req: Request<Incoming>, here: SocketAddr) -> An
         (true, "/api/state") => state(hub, &guest),
         (true, "/api/list") => {
             let all = asked(&req)?;
-            let root = root(hub, &guest, one(&all, "share"), May::Look)?;
+            let spot = spot(hub, &guest, one(&all, "share"))?;
             let (path, letters) = (one(&all, "path").to_string(), one(&all, "find").to_string());
             aside(move || {
-                let list = if letters.trim().is_empty() {
-                    files::list(&root, &path)
-                } else {
-                    files::find(&root, &path, &letters)
+                let list = match spot {
+                    Spot::Back(back) => back.list(&path, &letters),
+                    Spot::Folder(root) if letters.trim().is_empty() => files::list(&root, &path),
+                    Spot::Folder(root) => files::find(&root, &path, &letters),
                 };
                 Ok(words(&serde_json::to_value(list?).unwrap_or_default()))
             })
@@ -440,7 +441,25 @@ fn state(hub: &Inner, guest: &Guest) -> Answer {
     let shared: Vec<Value> = hub.store.read(|k| {
         k.shared.iter().map(|s| json!({ "id": s.id, "name": s.name, "may": may(guest, s), "backup": matches!(s.what, What::Backup(_)) })).collect()
     });
-    Ok(words(&json!({ "computer": hub.computer, "me": guest.name, "shared": shared })))
+    Ok(words(&json!({ "computer": hub.computer, "me": guest.name, "shared": shared, "bin": hub.bin })))
+}
+
+/// Where something is looked at: a folder, or a backup.
+enum Spot {
+    Folder(Root),
+    Back(Back),
+}
+
+fn spot(hub: &Inner, guest: &Guest, share: &str) -> Result<Spot, Fail> {
+    let id: Option<i64> = share.parse().ok();
+    let backup = hub.store.read(|k| match k.shared.iter().find(|s| Some(s.id) == id)?.what {
+        What::Backup(id) => Some(id),
+        What::Folder(_) => None,
+    });
+    match backup {
+        Some(id) => Ok(Spot::Back(Back { id, ask: hub.ask.clone() })),
+        None => root(hub, guest, share, May::Look).map(Spot::Folder),
+    }
 }
 
 fn root(hub: &Inner, guest: &Guest, share: &str, least: May) -> Result<Root, Fail> {
@@ -462,10 +481,16 @@ fn still(hub: &Inner, guest: i64) -> bool {
 
 async fn file(hub: &Arc<Inner>, guest: &Guest, req: Request<Incoming>) -> Answer {
     let all = asked(&req)?;
-    let root = root(hub, guest, one(&all, "share"), May::Look)?;
+    let spot = spot(hub, guest, one(&all, "share"))?;
     let path = one(&all, "path").to_string();
     let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-    let open = aside(move || Ok(files::open(&root, &path)?)).await?;
+    let (open, sum) = aside(move || {
+        Ok(match spot {
+            Spot::Folder(root) => (files::open(&root, &path)?, None),
+            Spot::Back(back) => back.open(&path)?,
+        })
+    })
+    .await?;
     let head = req.headers();
     // The rest of a file only fits to its beginning if it is still the same file.
     let fits = head.get(header::IF_RANGE).is_none_or(|tag| tag.as_bytes() == open.tag.as_bytes());
@@ -498,7 +523,9 @@ async fn file(hub: &Arc<Inner>, guest: &Guest, req: Request<Incoming>) -> Answer
         Out::Whole(None)
     } else {
         let (give, take) = channel(2);
-        tokio::spawn(send(hub.clone(), guest.id, Arc::new(open.file), from, to, give));
+        // The whole of a file from a backup is compared with its checksum on the way.
+        let check = sum.filter(|_| (from, to) == (0, open.size)).map(|sum| (blake3::Hasher::new(), sum));
+        tokio::spawn(send(hub.clone(), guest.id, Arc::new(open.file), (from, to), check, give));
         Out::Flow(take)
     };
     out.body(content).map_err(|_| odd())
@@ -508,8 +535,8 @@ async fn send(
     hub: Arc<Inner>,
     guest: i64,
     file: Arc<std::fs::File>,
-    mut at: u64,
-    to: u64,
+    (mut at, to): (u64, u64),
+    mut check: Option<(blake3::Hasher, blake3::Hash)>,
     give: Sender<io::Result<Bytes>>,
 ) {
     while at < to {
@@ -526,7 +553,14 @@ async fn send(
             }
         });
         let some = some.await.unwrap_or_else(|e| Err(io::Error::other(e)));
-        let some = if still(&hub, guest) { some } else { Err(io::ErrorKind::PermissionDenied.into()) };
+        let mut some = if still(&hub, guest) { some } else { Err(io::ErrorKind::PermissionDenied.into()) };
+        if let (Some((hasher, sum)), Ok(data)) = (&mut check, &some) {
+            hasher.update(data);
+            // The last piece is only given when everything was right. Without it the browser says that the download failed.
+            if at + data.len() as u64 >= to && hasher.finalize() != *sum {
+                some = Err(io::ErrorKind::InvalidData.into());
+            }
+        }
         let (size, ends) = (some.as_ref().map_or(0, |s| s.len() as u64), some.is_err());
         if !matches!(timeout(TAKE, give.send(some)).await, Ok(Ok(()))) || ends {
             return;
@@ -576,15 +610,23 @@ fn turn(hub: &Arc<Inner>, packs: &AtomicUsize) -> Option<Turn> {
 
 async fn pack(hub: &Arc<Inner>, guest: &Guest, req: &Request<Incoming>) -> Answer {
     let all = asked(req)?;
-    let root = root(hub, guest, one(&all, "share"), May::Look)?;
+    let spot = spot(hub, guest, one(&all, "share"))?;
     let told: Vec<String> = all.iter().filter(|(k, _)| k == "path").map(|(_, v)| v.clone()).collect();
     if told.is_empty() || told.len() > 1000 {
         return Err(odd());
     }
     // Before the first byte it can still be said what is wrong.
-    for path in &told {
-        root.find(path)?;
-    }
+    let paths = told.clone();
+    let (root, pieces) = aside(move || match spot {
+        Spot::Folder(root) => {
+            for path in &paths {
+                root.find(path)?;
+            }
+            Ok((root, None))
+        }
+        Spot::Back(back) => Ok(back.pieces(&paths).map(|(root, all)| (root, Some(all)))?),
+    })
+    .await?;
     let name = match &told[..] {
         [only] if !only.is_empty() => only.rsplit('/').next().unwrap_or(only).to_string(),
         _ => "Kaeru".into(),
@@ -597,7 +639,11 @@ async fn pack(hub: &Arc<Inner>, guest: &Guest, req: &Request<Incoming>) -> Answe
     let (hub, guest) = (hub.clone(), guest.id);
     tokio::task::spawn_blocking(move || {
         let _turn = turn;
-        let done = files::pack(&root, &told, &mut pipe, &|| still(&hub, guest) && !give.is_closed());
+        let on = || still(&hub, guest) && !give.is_closed();
+        let done = match &pieces {
+            Some(all) => files::pack_these(&root, all, &mut pipe, &on),
+            None => files::pack(&root, &told, &mut pipe, &on),
+        };
         let done = done.map_err(|e| io::Error::other(format!("{e:?}"))).and_then(|()| pipe.flush());
         if let Err(e) = done {
             let _ = give.blocking_send(Err(e));
@@ -625,11 +671,13 @@ fn change(hub: &Inner, guest: &Guest, path: &str, what: &Value) -> Answer {
             let copies = path == "/api/copy";
             let from = root(hub, guest, &share, if copies { May::Look } else { May::Change })?;
             let mut missed: HashMap<&str, String> = HashMap::new();
-            let mut jobs = 0;
+            let (mut jobs, mut kept) = (0, 0);
             if path == "/api/remove" {
                 for one in &paths {
-                    if let Err(e) = change::remove(&from, one) {
-                        missed.insert(one, why(e));
+                    match change::remove(&from, one, hub.bin) {
+                        Ok(true) => {}
+                        Ok(false) => kept += 1,
+                        Err(e) => drop(missed.insert(one, why(e))),
                     }
                 }
             } else {
@@ -660,7 +708,7 @@ fn change(hub: &Inner, guest: &Guest, path: &str, what: &Value) -> Answer {
                     (hub.ask)("create", &job).map_err(|e| fail(StatusCode::CONFLICT, &e))?;
                 }
             }
-            return Ok(words(&json!({ "missed": missed, "jobs": jobs })));
+            return Ok(words(&json!({ "missed": missed, "jobs": jobs, "kept": kept })));
         }
     }
     Ok(words(&Value::Null))

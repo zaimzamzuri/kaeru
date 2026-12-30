@@ -196,11 +196,12 @@ impl Puts {
         let file = put.file.take().ok_or(No::Gone)?;
         let now = platform::stamp(&file.metadata()?);
         let modified = if put.new.modified > 0 { ticks(put.new.modified) } else { now.modified };
-        let done =
-            platform::set_times(&file, &platform::Stamp { modified, ..now }).map_err(Wrong::from).and_then(|()| {
-                drop(file);
-                give_name(root, &put.new, &put.part)
-            });
+        // Until now it was hidden, as everything that is only half there.
+        let like = platform::Stamp { modified, attributes: 0, ..now };
+        let done = platform::finish(&file, &like).map_err(Wrong::from).and_then(|()| {
+            drop(file);
+            give_name(root, &put.new, &put.part)
+        });
         match done {
             Ok(name) => {
                 let _ = std::fs::remove_file(platform::long(&put.note()));

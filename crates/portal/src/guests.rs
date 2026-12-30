@@ -142,7 +142,12 @@ fn who_is_let_in() {
     // Who has not come for a long time is not known any more, and who was removed is not either.
     again.note(|k| k.guests[0].seen -= 31 * DAY);
     assert!(gate.who(&again, &word).is_none());
-    store.change(|k| Ok(k.guests.clear())).unwrap();
+    store
+        .change(|k| {
+            k.guests.clear();
+            Ok(())
+        })
+        .unwrap();
     assert!(gate.who(&store, &word).is_none());
 }
 

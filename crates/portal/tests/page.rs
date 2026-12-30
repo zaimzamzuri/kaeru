@@ -1,211 +1,15 @@
 //! A phone, and somebody who should not get in, over the real line. Everything stays on this computer.
 
-use portal::{Hub, Setup};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+mod common;
+
+use common::{Phone, open, until};
+use portal::Hub;
+use serde_json::json;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::TcpStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-/// Takes only the certificate whose fingerprint the window shows, as somebody does who compares both.
-#[derive(Debug)]
-struct Only(String);
-
-impl ServerCertVerifier for Only {
-    fn verify_server_cert(
-        &self,
-        cert: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
-        _: &ServerName<'_>,
-        _: &[u8],
-        _: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        let sum = Sha256::digest(cert).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
-        if sum == self.0 {
-            Ok(ServerCertVerified::assertion())
-        } else {
-            Err(rustls::Error::General("another one".into()))
-        }
-    }
-    fn verify_tls12_signature(
-        &self,
-        _: &[u8],
-        _: &CertificateDer<'_>,
-        _: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
-    }
-    fn verify_tls13_signature(
-        &self,
-        _: &[u8],
-        _: &CertificateDer<'_>,
-        _: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![SignatureScheme::ECDSA_NISTP256_SHA256]
-    }
-}
-
-struct Said {
-    code: u16,
-    head: HashMap<String, String>,
-    body: Vec<u8>,
-}
-
-impl Said {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&self.body)))
-    }
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.body).into_owned()
-    }
-}
-
-struct Phone {
-    at: SocketAddr,
-    tls: Arc<ClientConfig>,
-    cookie: String,
-}
-
-impl Phone {
-    fn new(view: &Value) -> Phone {
-        let at = view["addresses"][0]
-            .as_str()
-            .unwrap()
-            .trim_start_matches("https://")
-            .trim_end_matches('/')
-            .parse()
-            .unwrap();
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let only = Arc::new(Only(view["fingerprint"].as_str().unwrap().into()));
-        let config = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap();
-        let tls = Arc::new(config.dangerous().with_custom_certificate_verifier(only).with_no_client_auth());
-        Phone { at, tls, cookie: String::new() }
-    }
-
-    fn line(&self) -> StreamOwned<ClientConnection, TcpStream> {
-        let tcp = TcpStream::connect(self.at).unwrap();
-        tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        StreamOwned::new(ClientConnection::new(self.tls.clone(), ServerName::from(self.at.ip())).unwrap(), tcp)
-    }
-
-    fn ask(&self, how: &str, path: &str, more: &[(&str, &str)], body: &[u8]) -> Said {
-        let mut line = self.line();
-        let mut head: Vec<(String, String)> =
-            vec![("host".into(), self.at.to_string()), ("connection".into(), "close".into())];
-        if how != "GET" {
-            head.push(("origin".into(), format!("https://{}", self.at)));
-            head.push(("content-length".into(), body.len().to_string()));
-        }
-        if !self.cookie.is_empty() {
-            head.push(("cookie".into(), format!("other=1; __Host-kaeru={}", self.cookie)));
-        }
-        for (name, value) in more {
-            head.retain(|(n, _)| n != name);
-            if !value.is_empty() {
-                head.push((name.to_string(), value.to_string()));
-            }
-        }
-        let head: String = head.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
-        line.write_all(format!("{how} {path} HTTP/1.1\r\n{head}\r\n").as_bytes()).unwrap();
-        let _ = line.write_all(body);
-        let mut all = Vec::new();
-        let _ = line.read_to_end(&mut all);
-        let end = all.windows(4).position(|w| w == b"\r\n\r\n").expect("an answer");
-        let head = String::from_utf8_lossy(&all[..end]).into_owned();
-        let mut lines = head.lines();
-        let code = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
-        let head: HashMap<_, _> =
-            lines.filter_map(|l| l.split_once(": ")).map(|(n, v)| (n.to_lowercase(), v.to_string())).collect();
-        let mut body = all[end + 4..].to_vec();
-        if head.get("transfer-encoding").is_some_and(|t| t == "chunked") {
-            body = whole(&body);
-        }
-        Said { code, head, body }
-    }
-    fn get(&self, path: &str) -> Said {
-        self.ask("GET", path, &[], b"")
-    }
-    fn post(&self, path: &str, what: Value) -> Said {
-        self.ask("POST", path, &[], what.to_string().as_bytes())
-    }
-    fn enter(&mut self, code: &str) -> Said {
-        let said = self.post("/api/enter", json!({ "code": code, "name": "Test phone" }));
-        if said.code == 200 {
-            let cookie = &said.head["set-cookie"];
-            for part in ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"] {
-                assert!(cookie.contains(part), "{cookie}");
-            }
-            self.cookie = cookie.split(['=', ';']).nth(1).unwrap().into();
-        }
-        said
-    }
-    /// The whole way of a file, in pieces.
-    fn bring(&self, share: i64, name: &str, data: &[u8]) -> Said {
-        let new = json!({ "share": share, "path": "", "name": name, "size": data.len(), "modified": 1_600_000_000_000i64, "taken": "ask" });
-        let said = self.post("/api/put", new);
-        if said.code != 200 {
-            return said;
-        }
-        let (id, mut at) =
-            (said.json()["id"].as_str().unwrap().to_string(), said.json()["at"].as_u64().unwrap() as usize);
-        while at < data.len() {
-            let piece = &data[at..data.len().min(at + (4 << 20))];
-            let said = self.piece(share, &id, at, piece);
-            assert_eq!(said.code, 200, "{}", said.text());
-            at = said.json()["at"].as_u64().unwrap() as usize;
-        }
-        self.post("/api/put/end", json!({ "share": share, "id": id }))
-    }
-    fn piece(&self, share: i64, id: &str, at: usize, data: &[u8]) -> Said {
-        let sum: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
-        self.ask("POST", &format!("/api/put/add?share={share}&id={id}&at={at}&sum={sum}"), &[], data)
-    }
-}
-
-fn whole(mut chunks: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    while let Some(end) = chunks.windows(2).position(|w| w == b"\r\n") {
-        let size = usize::from_str_radix(std::str::from_utf8(&chunks[..end]).unwrap(), 16).unwrap();
-        if size == 0 || chunks.len() < end + 2 + size {
-            break;
-        }
-        out.extend(&chunks[end + 2..end + 2 + size]);
-        chunks = &chunks[end + 4 + size..];
-    }
-    out
-}
-
-fn open(dir: &Path, asked: &Arc<Mutex<Vec<Value>>>) -> Hub {
-    let asked = asked.clone();
-    Hub::open(Setup {
-        data: dir.join("data"),
-        listen: Some("127.0.0.1:0".parse().unwrap()),
-        computer: "Desk".into(),
-        ask: Arc::new(move |what, args| {
-            asked.lock().unwrap().push(json!([what, args]));
-            Ok(Value::Null)
-        }),
-    })
-    .unwrap()
-}
-
-fn until(what: &str, good: impl Fn() -> bool) {
-    let began = Instant::now();
-    while !good() {
-        assert!(began.elapsed() < Duration::from_secs(15), "{what}");
-        std::thread::sleep(Duration::from_millis(30));
-    }
-}
+use std::sync::Arc;
+use std::time::Duration;
 
 /// A computer with a folder, and a phone that was let in.
 fn ready(dir: &Path, may: &str) -> (Hub, Phone, i64) {
@@ -409,6 +213,15 @@ fn what_a_browser_gets() {
     assert_eq!((zip.code, zip.head["content-disposition"].as_str()), (200, "attachment; filename*=UTF-8''Kaeru.zip"));
     let zip = zip::ZipArchive::new(std::io::Cursor::new(zip.body)).unwrap();
     assert_eq!(zip.len(), 4);
+    // Two with the same name from different folders both arrive.
+    std::fs::write(dir.path().join("files/Fotos/page.html"), "another").unwrap();
+    let zip = phone.get(&format!("/pack?share={id}&path=Fotos/page.html&path=page.html"));
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(zip.body)).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().to_string()).collect();
+    assert!(
+        names.len() == 2 && names.contains(&"page.html".into()) && names.contains(&"page (2).html".into()),
+        "{names:?}"
+    );
     let found = phone.get(&format!("/api/list?share={id}&path=&find=%C3%BCBUNG")).json();
     assert_eq!(
         (found["entries"][0]["name"].as_str(), found["entries"][0]["within"].as_str()),
@@ -501,7 +314,14 @@ fn a_film_goes_on_after_a_break() {
     assert_eq!(phone.post("/api/put/end", json!({ "share": id, "id": up })).code, 403);
     hub.call("page_share_set", &json!({ "id": id, "may": "add" })).unwrap();
     assert_eq!(phone.post("/api/put/end", json!({ "share": id, "id": up })).json()["name"], "film.mp4");
-    assert!(std::fs::read(dir.path().join("files/Fotos/film.mp4")).unwrap() == data);
+    let film = dir.path().join("files/Fotos/film.mp4");
+    assert!(std::fs::read(&film).unwrap() == data);
+    // It can be seen, here and on the phone, and has the time that it had there.
+    let list = phone.get(&format!("/api/list?share={id}&path=Fotos")).json();
+    let there =
+        list["entries"].as_array().unwrap().iter().find(|e| e["name"] == "film.mp4").expect("it is in the list");
+    assert_eq!(there["modified"], 1_600_000_000_000i64);
+    assert!(!platform::is_hidden(platform::look(&film).unwrap().attributes));
 }
 
 #[test]

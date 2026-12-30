@@ -149,6 +149,15 @@ fn open_folder(path: PathBuf) -> Result<(), String> {
     std::process::Command::new("explorer.exe").arg(folder).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// The page of Windows' settings on which the user says who may reach which program. Changing it is up to them.
+#[tauri::command]
+fn open_firewall() -> Result<(), String> {
+    let system = std::env::var_os("SystemRoot").map_or("C:\\Windows".into(), PathBuf::from);
+    let page = ["/name", "Microsoft.WindowsFirewall", "/page", "pageConfigureApps"];
+    let mut command = std::process::Command::new(system.join("System32\\control.exe"));
+    command.args(page).spawn().map(drop).map_err(|e| e.to_string())
+}
+
 /// Opens the folder of a file, with the file chosen in it.
 #[tauri::command]
 fn show_file(path: PathBuf) -> Result<(), String> {
@@ -355,6 +364,7 @@ fn start() -> Result<i32, String> {
             system,
             set_system,
             open_folder,
+            open_firewall,
             show_file,
             first_page,
             quick_close

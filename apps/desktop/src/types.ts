@@ -98,6 +98,16 @@ export type Sync = SyncWishes & {
   on: boolean; listening: boolean; why: string; addresses: string[]; mark: string; code: string; code_seconds: number;
   devices: Device[]; shares: Share[]; offers: Offer[];
 };
+/** What a phone or a folder may do on the page for phones. */
+export type May = "look" | "add" | "change";
+export type Guest = { id: number; name: string; may: May; since: number; seen: number; here: boolean };
+export type PhoneShare = { id: number; name: string; path: string | null; backup: number | null; may: May; there: boolean };
+/** The page for phones in the home network. `picture` is the code as dots, one text of 0 and 1 for each line. */
+export type Phone = {
+  on: boolean; port: number; days: number; listening: boolean; why: string; addresses: string[]; fingerprint: string | null; bin: boolean;
+  wall: { open: boolean; public: boolean } | null; guests: Guest[]; shared: PhoneShare[];
+  code: string | null; code_seconds: number | null; link: string | null; picture: string[] | null;
+};
 export type Drive = {
   id: string; root: string; label: string; format: string; kind: string; spins: boolean | null; usb: boolean; size: number; free: number;
   device: { id: string; name: string } | null; jobs: number[];
@@ -108,7 +118,7 @@ export type Happened =
   | { event: "job"; job: Job } | { event: "gone"; id: number } | { event: "settings"; settings: Settings }
   | { event: "check"; check: Check } | { event: "check_gone"; id: number } | { event: "who"; who: Who }
   | { event: "backup"; backup: Backup } | { event: "backup_gone"; id: number } | { event: "estimate"; estimate: Estimate }
-  | { event: "sync"; sync: Sync }
+  | { event: "sync"; sync: Sync } | { event: "page"; page: Phone }
   | { event: "clips" } | { event: "hidden" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "keys"; wrong: string | null } | { event: "quick" } | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

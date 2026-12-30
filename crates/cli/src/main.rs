@@ -8,6 +8,7 @@ mod bench;
 mod check;
 #[cfg(windows)]
 mod jobs;
+mod phone;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod show;
 mod sync;
@@ -48,12 +49,14 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 15] = [
+const WITH_VALUE: [&str; 17] = [
+    "--backup",
     "--every",
     "--from",
     "--if-exists",
     "--leave-out",
     "--limit",
+    "--may",
     "--name",
     "--size",
     "--sum",
@@ -135,8 +138,9 @@ fn main() -> ExitCode {
             Ok(0)
         }
         _ => Words::read(args).map_err(Trouble::Usage).and_then(|words| {
-            if command == "sync" && words.plain.first().is_some_and(|w| w == "help") {
-                print!("{}", sync::HELP);
+            let help = words.plain.first().is_some_and(|w| w == "help");
+            if help && (command == "sync" || command == "phone") {
+                print!("{}", if command == "sync" { sync::HELP } else { phone::HELP });
                 return Ok(0);
             }
             #[cfg(windows)]
@@ -163,9 +167,9 @@ fn main() -> ExitCode {
 
 async fn run(command: &str, words: &Words) -> Result<u8> {
     #[cfg(windows)]
-    let known = ["quit", "sync"].contains(&command) || jobs::KNOWN.contains(&command);
+    let known = ["quit", "sync", "phone"].contains(&command) || jobs::KNOWN.contains(&command);
     #[cfg(not(windows))]
-    let known = ["quit", "sync"].contains(&command);
+    let known = ["quit", "sync", "phone"].contains(&command);
     if !known {
         return usage(format!("Kaeru does not know \"{command}\"."));
     }
@@ -180,6 +184,9 @@ async fn run(command: &str, words: &Words) -> Result<u8> {
         return Ok(0);
     }
     let (client, mut events) = Client::connect_or_start(&home, engine::VERSION).await?;
+    if command == "phone" {
+        return phone::run(&client, &mut events, words).await;
+    }
     #[cfg(windows)]
     if command != "sync" {
         return jobs::run(&client, &mut events, command, new, words).await;

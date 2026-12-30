@@ -1,11 +1,14 @@
 //! Windows.
 #![allow(unsafe_code)]
 
+mod bin;
 mod clipboard;
 mod clips;
 mod clock;
+mod com;
 mod drives;
 mod file;
+mod firewall;
 mod keys;
 #[cfg(feature = "lab")]
 pub mod lab;
@@ -17,11 +20,13 @@ mod uses;
 mod volume;
 mod watch;
 
+pub use bin::{HAS_BIN, to_bin};
 pub use clipboard::clipboard_files;
 pub use clips::{Clip, Heard, Picture, Watch};
 pub use clock::{computer, local};
 pub use drives::{Device, Drive, Kept, drives, let_go};
 pub use file::*;
+pub use firewall::gate;
 pub use keys::{Keys, front, to_front};
 pub use moments::{Moment, Moments};
 pub use process::*;

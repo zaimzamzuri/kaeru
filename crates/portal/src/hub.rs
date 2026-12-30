@@ -33,6 +33,8 @@ pub struct Setup {
     pub listen: Option<SocketAddr>,
     pub computer: String,
     pub ask: Ask,
+    /// What is removed goes to the Recycle Bin, where it can. Tests leave the one of the user alone.
+    pub bin: bool,
 }
 
 #[derive(Default)]
@@ -50,9 +52,12 @@ pub struct Inner {
     /// By these names a browser may call this computer, next to its address.
     pub names: Vec<String>,
     pub ask: Ask,
+    pub bin: bool,
     /// How many are connected, by address.
     pub seats: Mutex<HashMap<IpAddr, usize>>,
     pub packs: AtomicUsize,
+    /// What the firewall says, and since when that is known.
+    wall: Mutex<Option<(Instant, Option<platform::Gate>)>>,
     data: PathBuf,
     listen: Option<SocketAddr>,
     here: Mutex<HashMap<i64, Instant>>,
@@ -89,8 +94,10 @@ impl Hub {
             names: vec![format!("{bare}.local"), bare],
             computer: setup.computer,
             ask: setup.ask,
+            bin: setup.bin && platform::HAS_BIN,
             seats: Mutex::default(),
             packs: AtomicUsize::new(0),
+            wall: Mutex::default(),
             data: setup.data,
             listen: setup.listen,
             here: Mutex::default(),
@@ -148,7 +155,10 @@ impl Hub {
             }
             "page_unshare" => {
                 let id = id()?;
-                i.store.change(|k| Ok(k.shared.retain(|s| s.id != id)))?;
+                i.store.change(|k| {
+                    k.shared.retain(|s| s.id != id);
+                    Ok(())
+                })?;
             }
             "page_guest_set" => {
                 let (id, name, may): (_, Option<String>, Option<May>) =
@@ -200,7 +210,10 @@ impl Inner {
     }
 
     pub fn forget_guest(&self, id: i64) -> Result<()> {
-        self.store.change(|k| Ok(k.guests.retain(|g| g.id != id)))?;
+        self.store.change(|k| {
+            k.guests.retain(|g| g.id != id);
+            Ok(())
+        })?;
         self.changed();
         Ok(())
     }
@@ -367,7 +380,10 @@ impl Inner {
                     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
                 (What::Folder(path), usual)
             }
-            (None, Some(id)) => (What::Backup(id), "Backup".into()),
+            (None, Some(id)) => {
+                let about = (self.ask)("backup", &json!({ "id": id }))?;
+                (What::Backup(id), about["name"].as_str().unwrap_or("Backup").into())
+            }
             _ => return Err("Say which folder.".into()),
         };
         self.store.change(|k| {
@@ -414,6 +430,7 @@ impl Inner {
         let code = self.gate.now();
         // Behind a `#` it stays in the browser: it is in no question that goes over the line, and in no list of addresses.
         let link = code.as_ref().zip(addresses.first()).map(|((code, _), at)| format!("{at}#{code}"));
+        let wall = port.and_then(|port| self.wall(port));
         let here =
             locked(&self.here).iter().filter(|(_, at)| at.elapsed() <= HERE).map(|(id, _)| *id).collect::<Vec<_>>();
         self.store.read(|k| {
@@ -426,11 +443,29 @@ impl Inner {
                 json!({ "id": s.id, "name": s.name, "path": path, "backup": backup, "may": s.may, "there": path.is_none_or(|p| Root::new(p).is_ok()) })
             }).collect();
             json!({
-                "on": k.on, "port": k.port, "days": k.days, "listening": port.is_some(), "why": why, "addresses": addresses,
+                "on": k.on, "port": k.port, "days": k.days, "bin": self.bin, "wall": wall, "listening": port.is_some(), "why": why, "addresses": addresses,
                 "fingerprint": k.pass.as_ref().map(Pass::fingerprint), "guests": guests, "shared": shared,
                 "code": code.as_ref().map(|c| &c.0), "code_seconds": code.as_ref().map(|c| c.1), "link": link, "picture": link.as_deref().and_then(picture),
             })
         })
+    }
+}
+
+impl Inner {
+    /// Whether the firewall lets a phone come this far. In tests nobody comes from outside.
+    fn wall(&self, port: u16) -> Option<platform::Gate> {
+        if self.listen.is_some() {
+            return None;
+        }
+        let mut known = locked(&self.wall);
+        if let Some((at, wall)) = *known
+            && at.elapsed() < Duration::from_secs(4)
+        {
+            return wall;
+        }
+        let wall = std::env::current_exe().ok().and_then(|program| platform::gate(&program, port));
+        *known = Some((Instant::now(), wall));
+        wall
     }
 }
 

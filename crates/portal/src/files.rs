@@ -3,7 +3,7 @@
 use crate::places::{No, Root};
 use serde::Serialize;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use sync::names;
@@ -15,7 +15,7 @@ const PATIENCE: Duration = Duration::from_secs(6);
 /// So many files one archive may have.
 const PACKED: usize = 50_000;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Entry {
     pub name: String,
     /// Only when it was searched for: the folder that it is in.
@@ -28,6 +28,9 @@ pub struct Entry {
     /// Its content is in the cloud, and reading it would download it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub online: bool,
+    /// What has to be known about it, such as why a backup does not have it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -60,7 +63,18 @@ fn seen(entry: &std::fs::DirEntry) -> Option<(Entry, PathBuf)> {
     }
     let size = if folder { 0 } else { stamp.size };
     let online = platform::is_online_only(stamp.attributes);
-    Some((Entry { name, within: String::new(), folder, size, modified: people(stamp.modified), online }, entry.path()))
+    Some((
+        Entry {
+            name,
+            within: String::new(),
+            folder,
+            size,
+            modified: people(stamp.modified),
+            online,
+            note: String::new(),
+        },
+        entry.path(),
+    ))
 }
 
 pub fn list(root: &Root, told: &str) -> Result<Listing, No> {
@@ -184,49 +198,119 @@ pub fn kind(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Several files and folders as one archive, written while it is read. `on`: whether anybody is still waiting for it.
-pub fn pack(root: &Root, told: &[String], out: impl Write, on: &dyn Fn() -> bool) -> Result<(), No> {
-    let mut zip = zip::ZipWriter::new_stream(out);
-    let broken = |e: zip::result::ZipError| No::Trouble(e.to_string());
-    let mut count = 0;
-    let mut todo: Vec<(PathBuf, String)> = Vec::new();
-    for one in told.iter().rev() {
-        let name = one.rsplit('/').next().unwrap_or(one);
-        todo.push((root.find(one)?, if name.is_empty() { "Files".into() } else { name.into() }));
-    }
-    while let Some((at, name)) = todo.pop() {
-        let meta = std::fs::symlink_metadata(platform::long(&at))?;
-        let stamp = platform::stamp(&meta);
-        count += 1;
-        if count > PACKED || !on() {
+/// Something that goes into an archive, and whose place is known already. Without a place it is a folder.
+pub struct Piece {
+    pub name: String,
+    pub at: Option<PathBuf>,
+    pub modified: i64,
+    pub sum: Option<blake3::Hash>,
+}
+
+/// The last names of what was chosen. Two that are the same in different folders get a number.
+pub fn own_names(told: &[String]) -> Vec<String> {
+    let mut taken = std::collections::HashSet::new();
+    let of = |path: &String| {
+        let last = path.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("Files");
+        let (stem, end) = last.rfind('.').filter(|at| *at > 0).map_or((last, ""), |at| last.split_at(at));
+        let all = std::iter::once(last.to_string()).chain((2..).map(|n| format!("{stem} ({n}){end}")));
+        all.into_iter().find(|n| taken.insert(names::key(n))).unwrap_or_default()
+    };
+    told.iter().map(of).collect()
+}
+
+struct Archive<'a, W: Write> {
+    zip: zip::ZipWriter<zip::write::StreamWriter<W>>,
+    count: usize,
+    /// Whether anybody is still waiting for it.
+    on: &'a dyn Fn() -> bool,
+    root: &'a Root,
+}
+
+fn broken(e: zip::result::ZipError) -> No {
+    No::Trouble(e.to_string())
+}
+
+impl<W: Write> Archive<'_, W> {
+    fn how(&mut self, modified: i64, size: u64) -> Result<zip::write::SimpleFileOptions, No> {
+        self.count += 1;
+        if self.count > PACKED || !(self.on)() {
             return Err(No::Trouble("too many files for one archive".into()));
         }
-        let t = platform::local(people(stamp.modified));
+        let t = platform::local(modified);
         let (month, day, hour) = (t.month as u8, t.day as u8, t.hour as u8);
         let time = zip::DateTime::from_date_and_time(t.year as u16, month, day, hour, t.minute as u8, t.second as u8);
-        let how = zip::write::SimpleFileOptions::default()
+        Ok(zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .compression_level(Some(1))
             .last_modified_time(time.unwrap_or_default())
-            .large_file(stamp.size > u64::from(u32::MAX / 2));
-        if meta.is_dir() {
-            zip.add_directory(format!("{name}/"), how).map_err(broken)?;
-            let mut inside: Vec<_> = std::fs::read_dir(platform::long(&at))?
-                .filter_map(|e| seen(&e.ok()?))
-                .filter(|(e, _)| !e.online)
-                .map(|(e, path)| (path, format!("{name}/{}", e.name)))
-                .collect();
-            inside.sort_by(|a, b| b.1.cmp(&a.1));
-            todo.extend(inside);
+            .large_file(size > u64::from(u32::MAX / 2)))
+    }
+
+    fn folder(&mut self, name: &str, modified: i64) -> Result<(), No> {
+        let how = self.how(modified, 0)?;
+        self.zip.add_directory(format!("{name}/"), how).map_err(broken)
+    }
+
+    fn file(&mut self, name: &str, at: &Path, sum: Option<blake3::Hash>) -> Result<(), No> {
+        self.root.is_inside(at)?;
+        let mut open = open_at(at)?;
+        let how = self.how(people(platform::stamp(&open.file.metadata()?).modified), open.size)?;
+        self.zip.start_file(name, how).map_err(broken)?;
+        let (mut hasher, mut data) = (blake3::Hasher::new(), vec![0; 256 << 10]);
+        loop {
+            let got = open.file.read(&mut data)?;
+            if got == 0 {
+                break;
+            }
+            hasher.update(&data[..got]);
+            self.zip.write_all(&data[..got])?;
+        }
+        if sum.is_some_and(|sum| sum != hasher.finalize()) {
+            return Err(No::Trouble(format!("{name} is damaged in the backup.")));
+        }
+        Ok(())
+    }
+
+    fn end(self) -> Result<(), No> {
+        self.zip.finish().map(drop).map_err(broken)
+    }
+}
+
+/// Several files and folders as one archive, written while it is read.
+pub fn pack(root: &Root, told: &[String], out: impl Write, on: &dyn Fn() -> bool) -> Result<(), No> {
+    let mut archive = Archive { zip: zip::ZipWriter::new_stream(out), count: 0, on, root };
+    let mut todo: Vec<(PathBuf, String)> = Vec::new();
+    for (one, name) in told.iter().zip(own_names(told)).rev() {
+        todo.push((root.find(one)?, name));
+    }
+    while let Some((at, name)) = todo.pop() {
+        let meta = std::fs::symlink_metadata(platform::long(&at))?;
+        if !meta.is_dir() {
+            archive.file(&name, &at, None)?;
             continue;
         }
-        root.is_inside(&at)?;
-        let mut open = open_at(&at)?;
-        zip.start_file(name, how).map_err(broken)?;
-        io::copy(&mut open.file, &mut zip)?;
+        archive.folder(&name, people(platform::stamp(&meta).modified))?;
+        let mut inside: Vec<_> = std::fs::read_dir(platform::long(&at))?
+            .filter_map(|e| seen(&e.ok()?))
+            .filter(|(e, _)| !e.online)
+            .map(|(e, path)| (path, format!("{name}/{}", e.name)))
+            .collect();
+        inside.sort_by(|a, b| b.1.cmp(&a.1));
+        todo.extend(inside);
     }
-    zip.finish().map_err(broken)?;
-    Ok(())
+    archive.end()
+}
+
+/// The same for what lies in a backup.
+pub fn pack_these(root: &Root, all: &[Piece], out: impl Write, on: &dyn Fn() -> bool) -> Result<(), No> {
+    let mut archive = Archive { zip: zip::ZipWriter::new_stream(out), count: 0, on, root };
+    for piece in all {
+        match &piece.at {
+            Some(at) => archive.file(&piece.name, at, piece.sum)?,
+            None => archive.folder(&piece.name, piece.modified)?,
+        }
+    }
+    archive.end()
 }
 
 #[cfg(test)]
@@ -289,11 +373,11 @@ mod tests {
         assert!(open(&root, "Bilder").is_err() && kind("page.html").is_none() && kind("a.svg").is_none());
         let mut packed = Vec::new();
         pack(&root, &["Bilder".into(), "page.html".into()], &mut packed, &|| true).unwrap();
-        let mut zip = zip::ZipArchive::new(io::Cursor::new(packed)).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(packed)).unwrap();
         let mut inside: Vec<_> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
         inside.sort();
         assert_eq!(inside, ["Bilder/", "Bilder/a.jpg", "Bilder/Übung/", "Bilder/Übung/ÄPFEL.txt", "page.html"]);
-        assert_eq!(io::read_to_string(zip.by_name("Bilder/Übung/ÄPFEL.txt").unwrap()).unwrap(), "apples");
+        assert_eq!(std::io::read_to_string(zip.by_name("Bilder/Übung/ÄPFEL.txt").unwrap()).unwrap(), "apples");
         assert!(pack(&root, &["../x".into()], Vec::new(), &|| true).is_err());
     }
 }

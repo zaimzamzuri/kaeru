@@ -50,6 +50,14 @@ pub enum Kind {
     Other,
 }
 
+/// Whether others in the network can reach a program here, as far as the firewall of the system goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Gate {
+    pub open: bool,
+    /// The system takes the network for a public one, as in a café.
+    pub public: bool,
+}
+
 /// A drive as it is right now. Its letter can change, its `id` cannot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Volume {

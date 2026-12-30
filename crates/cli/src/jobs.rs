@@ -22,6 +22,7 @@ pub const HELP: &str = r"Kaeru copies large files so that a copy goes on after a
                                  what to do with names that are there already
   kaeru backup                   all backups. kaeru backup help shows how to make them and how to restore
   kaeru sync                     folders that stay the same on your computers. kaeru sync help shows how
+  kaeru phone                    your folders on your phone, in its browser. kaeru phone help shows how
 
   kaeru hash FILE... [--sum SUM] [--blake3]
                                  the SHA-256 of files and folders, or whether they have this SHA-256 or BLAKE3.

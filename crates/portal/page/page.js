@@ -29,13 +29,15 @@ const now = { state: null, share: null, path: "", entries: [], more: false, chos
 const may = (what) => now.share && RANK[now.share.may] >= RANK[what];
 
 function size(n) {
-  if (n < 1000) return `${n} bytes`;
+  if (n < 1000) return n === 1 ? "1 byte" : `${n} bytes`;
   const units = ["KB", "MB", "GB", "TB"]; let i = -1;
   do { n /= 1000; i++; } while (n >= 999.5 && i < 3);
   return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const joined = (folder, name) => (folder ? `${folder}/${name}` : name);
+/** The dates of a backup, before one of them is opened. */
+const dates = () => now.share?.backup && !now.path;
+const joined = (folder, name) => [folder, name].filter(Boolean).join("/");
 const query = (all) => new URLSearchParams(all).toString();
 const kind = (name) => {
   const e = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
@@ -101,7 +103,11 @@ async function go() {
   if (!now.state) return;
   const { share, path } = where();
   Object.assign(now, { share, path, find: "", entries: [], chosen: new Set() });
-  if (!share) { attempt(async () => { now.state = await ask("/api/state"); if (!now.share) home(); }); return home(); }
+  if (!share) {
+    // Drawn again only when something is different: otherwise a tap in that moment would be lost.
+    attempt(async () => { const before = JSON.stringify(now.state); now.state = await ask("/api/state"); if (!now.share && JSON.stringify(now.state) !== before) home(); });
+    return home();
+  }
   await load();
   scrollTo(0, 0);
 }
@@ -135,7 +141,7 @@ function head() {
   let wait;
   const search = el("input", { type: "search", className: "search", placeholder: "Find in here", "aria-label": "Find in here", value: now.find, oninput: () => { clearTimeout(wait); wait = setTimeout(() => { now.find = search.value.trim(); load2(); }, 350); } });
   const sort = el("select", { "aria-label": "Order", onchange: () => { now.sort = sort.value; localStorage.setItem("sort", now.sort); list(); } }, [["name", "Name"], ["new", "Newest"], ["large", "Largest"]].map(([v, t]) => el("option", { value: v, selected: now.sort === v }, t)));
-  $("top").replaceChildren(name(), way, el("div", { className: "tools" }, search, sort));
+  $("top").replaceChildren(name(), way, ...(dates() ? [] : [el("div", { className: "tools" }, search, sort)]));
   way.scrollLeft = way.scrollWidth;
 }
 /** The field in which somebody is typing stays as it is. */
@@ -143,6 +149,7 @@ async function load2() { const keep = $("top"), before = [...keep.children]; con
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 function ordered() {
+  if (dates()) return [...now.entries].sort((a, b) => b.modified - a.modified);
   const by = { name: () => 0, new: (a, b) => b.modified - a.modified, large: (a, b) => b.size - a.size }[now.sort];
   return [...now.entries].sort((a, b) => b.folder - a.folder || by(a, b) || byName.compare(a.name, b.name));
 }
@@ -154,8 +161,8 @@ function list() {
     const row = el("li", {});
     const k = kind(e.name);
     const open = el("button", { type: "button", className: "open", "data-folder": e.folder, onclick: () => (now.chosen.size ? pick() : e.folder ? to(now.share, path) : view(e, all)) },
-      icon(e.folder ? "folder" : { image: "image", film: "film", music: "music" }[k] || "file"),
-      el("span", {}, el("b", {}, e.label || e.name), el("small", {}, [e.within, e.note, e.folder ? "" : size(e.size), e.modified > 0 && !e.label ? day.format(e.modified) : "", e.online ? "only online" : ""].filter(Boolean).join(" · "))));
+      icon(dates() ? "clock" : e.folder ? "folder" : { image: "image", film: "film", music: "music" }[k] || "file"),
+      el("span", {}, el("b", {}, dates() ? day.format(e.modified) : e.name), el("small", {}, [e.within, e.note, e.folder && !e.size ? "" : size(e.size), e.modified > 0 && !dates() ? day.format(e.modified) : "", e.online ? "only online" : ""].filter(Boolean).join(" · "))));
     const box = el("button", { type: "button", className: "pick", "aria-pressed": "false", "aria-label": `Choose ${e.name}`, onclick: pick }, el("i", {}, icon("check")));
     function pick() {
       const on = !now.chosen.has(path);
@@ -165,7 +172,7 @@ function list() {
     row.append(open, box);
     return row;
   });
-  const none = now.find ? "Nothing has this name." : "Nothing is in here.";
+  const none = now.find ? "Nothing has this name." : dates() ? "There is no backup yet." : "Nothing is in here.";
   $("view").replaceChildren(rows.length ? el("ul", { className: "files" }, rows) : el("div", { className: "empty" }, el("img", { src: "/frog.svg", alt: "" }), el("p", {}, none)), now.more ? el("p", { className: "soft" }, "There are more than are shown here. Find the one you need by its name.") : "");
   bar();
 }
@@ -174,7 +181,7 @@ function bar() {
   const n = now.chosen.size, all = [...now.chosen], one = n === 1 ? now.entries.find((e) => pathOf(e) === all[0]) : null, b = $("bar");
   const change = may("change") && !now.share.backup;
   if (n) {
-    b.replaceChildren(button("down", one && !one.folder ? "Save" : "Save as ZIP", () => save(all, one)), ...(change ? [one && button("pen", "Rename", () => rename(one)), button("move", "Move", () => place("move", all)), button("copy", "Copy", () => place("copy", all)), button("bin", "Remove", () => remove(all), { className: "bad" })].filter(Boolean) : []), button("close", `${n} chosen`, list2));
+    b.replaceChildren(button("down", one && !one.folder ? "Save" : "Save ZIP", () => save(all, one)), ...(change ? [one && button("pen", "Rename", () => rename(one)), button("move", "Move", () => place("move", all)), button("copy", "Copy", () => place("copy", all)), button("bin", "Remove", () => remove(all), { className: "bad" })].filter(Boolean) : []), button("close", `${n} chosen`, list2));
   } else if (may("add") && !now.share.backup && !now.find) {
     const input = el("input", { type: "file", multiple: true, hidden: true, onchange: () => { bring([...input.files].map((file) => ({ file, within: "" }))); input.value = ""; } });
     b.replaceChildren(input, button("up", "Bring files", () => input.click(), { className: "main" }), button("plus", "New folder", folder));
@@ -212,7 +219,7 @@ async function rename(e) {
 const things = (n) => (n === 1 ? "this one" : `these ${n}`);
 function missed(said, done) { const all = Object.entries(said.missed || {}); say(all.length ? `${all[0][0]}: ${all[0][1]}${all.length > 1 ? ` And ${all.length - 1} more.` : ""}` : done); }
 async function remove(all) {
-  if (await question(`Remove ${things(all.length)}?`, el("p", {}, "It leaves this folder. The computer keeps it for 30 days, in the hidden folder .kaeru\\old."), "Remove", { bad: true })) await attempt(async () => { const said = await ask("/api/remove", { share: now.share.id, paths: all }); await load(); missed(said, "Removed."); });
+  if (await question(`Remove ${things(all.length)}?`, el("p", {}, now.state.bin ? "It goes to the Recycle Bin of the computer." : "The computer keeps it for 30 days, in the hidden folder .kaeru\\old."), "Remove", { bad: true })) await attempt(async () => { const said = await ask("/api/remove", { share: now.share.id, paths: all }); await load(); missed(said, said.kept && now.state.bin ? "Removed. The Recycle Bin could not take it, so Kaeru keeps it for 30 days in .kaeru\\old." : "Removed."); });
 }
 async function place(how, all) {
   let share = now.share, path = now.path;
@@ -325,12 +332,21 @@ async function taken(u, there) {
 function drawUps() {
   const all = ups.all, s = $("ups");
   s.hidden = !all.length;
-  if (!all.length) return;
+  if (!all.length) return s.replaceChildren();
   const left = all.filter((u) => u.state === "waits" || u.state === "goes"), bad = all.filter((u) => u.state === "bad"), going = all.find((u) => u.state === "goes");
   const total = all.reduce((n, u) => n + u.file.size, 0), at = all.reduce((n, u) => n + (u.state === "here" || u.state === "left" ? u.file.size : u.at), 0);
   const says = left.length ? `${left.length} on the way${going?.speed && !going.why ? `, ${size(going.speed)}/s` : ""}` : bad.length ? `${bad.length} did not work` : "Everything is there";
-  s.replaceChildren(el("div", {}, el("header", {}, el("b", {}, says), left.length > 0 && button(ups.stop ? "play" : "pause", ups.stop ? "Go on" : "Pause", () => { ups.stop = !ups.stop; drawUps(); if (!ups.stop) run(); }), left.length ? button("close", "", () => { for (const u of left) u.state = "gone"; ups.stop = false; ups.all = []; drawUps(); }, { className: "bare", "aria-label": "Stop all of them" }) : button("check", "Good", () => { ups.all = []; drawUps(); })),
-    left.length > 0 && el("progress", { max: Math.max(1, total), value: at, "aria-label": "How far" }), left.length > 0 && el("small", {}, going?.why || `${size(at)} of ${size(total)}${going ? ` · ${going.file.name}` : ""}`),
+  const more = going?.why || `${size(at)} of ${size(total)}${going ? ` · ${going.file.name}` : ""}`;
+  // The buttons stay the same ones while only the numbers change. Otherwise a tap on one of them could miss.
+  const shape = JSON.stringify([left.length > 0, ups.stop, bad.map((u) => u.file.name)]);
+  if (s.dataset.shape === shape && s.firstChild) {
+    s.querySelector("b").textContent = says;
+    if (left.length) { Object.assign(s.querySelector("progress"), { max: Math.max(1, total), value: at }); s.querySelector("small").textContent = more; }
+    return;
+  }
+  s.dataset.shape = shape;
+  s.replaceChildren(el("div", {}, el("header", {}, el("b", {}, says), left.length > 0 && button(ups.stop ? "play" : "pause", ups.stop ? "Go on" : "Pause", () => { ups.stop = !ups.stop; drawUps(); if (!ups.stop) run(); }), left.length ? button("close", "", () => { for (const u of ups.all) u.state = "gone"; ups.stop = false; ups.all = []; drawUps(); }, { className: "bare", "aria-label": "Stop all of them" }) : button("check", "Good", () => { ups.all = []; drawUps(); })),
+    left.length > 0 && el("progress", { max: Math.max(1, total), value: at, "aria-label": "How far" }), left.length > 0 && el("small", {}, more),
     bad.length > 0 && el("ul", {}, bad.map((u) => el("li", {}, el("span", {}, u.file.name), el("small", { "data-bad": true }, u.why))))));
 }
 

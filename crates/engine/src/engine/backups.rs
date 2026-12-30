@@ -128,15 +128,11 @@ impl Engine {
             "backup_remove" => self.backup_remove(id()?, given(args, "dates")?),
             "backup_browse" => {
                 let (path, search): (Option<String>, Option<String>) = (given(args, "path")?, given(args, "search")?);
-                let from: Option<usize> = given(args, "from")?;
-                self.backup_browse(
-                    id()?,
-                    &date()?,
-                    &path.unwrap_or_default(),
-                    &search.unwrap_or_default(),
-                    from.unwrap_or(0),
-                )
+                let (from, most): (Option<usize>, Option<usize>) = (given(args, "from")?, given(args, "most")?);
+                let part = (from.unwrap_or(0), most.unwrap_or(500).min(20_000));
+                self.backup_browse(id()?, &date()?, &path.unwrap_or_default(), &search.unwrap_or_default(), part)
             }
+            "backup_take" => self.backup_take(id()?, &date()?, &given::<Vec<String>>(args, "paths")?),
             "backup_restore" => value(self.backup_restore(args)?),
             "backup_check" => {
                 let (b, date) = (self.store.backup(id()?)?, date()?);
@@ -667,8 +663,7 @@ impl Engine {
         Ok(base)
     }
 
-    fn backup_browse(&self, id: i64, date: &str, path: &str, search: &str, from: usize) -> Answer {
-        const PAGE: usize = 500;
+    fn backup_browse(&self, id: i64, date: &str, path: &str, search: &str, (from, most): (usize, usize)) -> Answer {
         let base = self.opened(&self.store.backup(id)?, date)?;
         let search = search.trim().to_lowercase();
         let start = if path.is_empty() { String::new() } else { format!("{}\\", path.to_lowercase()) };
@@ -703,10 +698,39 @@ impl Engine {
             }
         }
         let all = found.len();
-        let list: Vec<Seen> = (found.into_values().skip(from).take(PAGE))
+        let list: Vec<Seen> = (found.into_values().skip(from).take(most))
             .map(|s| Seen { name: s.path.rsplit('\\').next().unwrap_or(&s.path).into(), ..s })
             .collect();
         Ok(json!({ "all": all, "entries": list }))
+    }
+
+    /// Where the bytes of these files are, for somebody who reads them there. For each path everything that is in it.
+    fn backup_take(&self, id: i64, date: &str, paths: &[String]) -> Answer {
+        const MOST: usize = 50_000;
+        let b = self.store.backup(id)?;
+        let base = self.opened(&b, date)?;
+        let folder = b.folder.now().ok_or_else(|| format!("{} is not connected.", b.folder.drive()))?;
+        let shelf = Shelf::at(&folder);
+        let (mut all, mut count) = (Vec::new(), 0);
+        for path in paths {
+            let one = if path.is_empty() { vec![] } else { vec![path.clone()] };
+            let entries: Vec<Value> = (base.below(&one).take(MOST + 1 - count))
+                .map(|e| {
+                    let place = e.is_there().then(|| shelf.place(date, e)).filter(|_| !e.folder);
+                    let sum = e.sum.map(|s| blake3::Hash::from_bytes(s).to_string());
+                    json!({ "path": e.path, "folder": e.folder, "modified": super::people(e.modified), "place": place, "sum": sum })
+                })
+                .collect();
+            count += entries.len();
+            if entries.is_empty() {
+                return Err(format!("{path} is not in the backup of {date}."));
+            }
+            if count > MOST {
+                return Err("These are too many files at once. Choose a smaller folder.".into());
+            }
+            all.push(entries);
+        }
+        Ok(json!({ "folder": folder, "all": all }))
     }
 
     // Taking something out
