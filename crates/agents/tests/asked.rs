@@ -189,7 +189,7 @@ fn a_copy_waits_for_a_yes() {
     let did = lab.did();
     assert_eq!((did.len(), did[0].0.as_str(), &did[0].1["options"]["if_exists"]), (1, "create", &json!("replace")));
     let job = lab.user("agents_request", json!({ "id": id }))["value"]["job"].take();
-    assert_eq!((&job["id"], &job["started_by_an_agent"]), (&json!(71), &json!(false)));
+    assert_eq!((&job["id"], &job["started_by_an_agent"]), (&json!(71), &json!(true)));
     assert!(lab.hub().call("agents_answer", &json!({ "id": id, "yes": true })).is_err() && lab.did().len() == 1);
     // What it began itself it may pause without asking, and what belongs to the user it may not.
     assert_eq!(

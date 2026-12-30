@@ -131,6 +131,12 @@ pub fn make(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    let again = app.clone();
+    app.tray_by_id(ICON).map(|icon| {
+        icon.with_inner_tray_icon(move |icon| {
+            platform::hear_notices(icon.window_handle() as isize, move || bring(&again))
+        })
+    });
     Ok(())
 }
 

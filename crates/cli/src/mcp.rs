@@ -120,14 +120,9 @@ fn told(said: &Value) -> Value {
 fn wake_the_window() {
     let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.parent()?.join("Kaeru.exe")));
     if let Some(program) = beside.filter(|p| p.is_file()) {
-        let nothing = std::process::Stdio::null;
-        // A second one sees that the first is there and ends.
-        let _ = std::process::Command::new(program)
-            .arg("--background")
-            .stdin(nothing())
-            .stdout(nothing())
-            .stderr(nothing())
-            .spawn();
+        // It outlives this program, and holds nothing of it open: an agent waits until its pipes are closed. A second one
+        // sees that the first is there and ends.
+        let _ = platform::start_apart(&program, &["--background"]);
     }
 }
 

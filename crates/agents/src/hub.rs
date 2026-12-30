@@ -444,8 +444,12 @@ impl Inner {
         match done {
             Ok(came) => {
                 let is_job = matches!(request.wish.what, "create" | "saved_start");
-                let value =
+                let mut value =
                     if is_job { json!({ "job": self.job(&came) }) } else { json!({ "done": request.wish.title }) };
+                if is_job {
+                    // It is only known by the entry that is written now.
+                    value["job"]["started_by_an_agent"] = true.into();
+                }
                 self.settle(id, &Fate::Going, Fate::Allowed(value))
             }
             Err(why) => {

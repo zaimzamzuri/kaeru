@@ -515,6 +515,7 @@ impl Agent {
 }
 
 impl Place {
+    #[cfg(windows)]
     /// What the window would say. The command line says yes only for somebody at a keyboard.
     fn user(&self, what: &str, args: Value) -> Value {
         let home = link::Home::of(&self.at("data")).unwrap();
@@ -524,6 +525,7 @@ impl Place {
             client.call(what, args).await.unwrap()
         })
     }
+    #[cfg(windows)]
     fn waits(&self, many: usize) -> Value {
         let began = Instant::now();
         loop {

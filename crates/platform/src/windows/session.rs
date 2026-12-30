@@ -8,8 +8,9 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, HWND, LocalFree, SetHandleInformation,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
@@ -26,10 +27,13 @@ use windows_sys::Win32::System::Console::{
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Downloads, NIF_INFO, NIIF_LARGE_ICON, NIIF_USER, NIM_MODIFY, NOTIFYICONDATAW, SHGetKnownFolderPath,
-    Shell_NotifyIconW,
+    FOLDERID_Downloads, NIF_INFO, NIIF_LARGE_ICON, NIIF_USER, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
+    SHGetKnownFolderPath, Shell_NotifyIconW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetSystemMetrics, GetWindowLongPtrW, SM_CXSMICON, SetWindowLongPtrW,
+    WM_USER, WNDPROC,
+};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -274,6 +278,38 @@ pub fn say_beside_the_clock(window: isize, title: &str, text: &str) -> bool {
         // SAFETY: the structure is as large as it says and is only read.
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &what) != 0 }
     })
+}
+
+struct Notices {
+    before: isize,
+    clicked: Box<dyn Fn() + Send + Sync>,
+}
+static NOTICES: OnceLock<Notices> = OnceLock::new();
+
+/// Calls this when the user clicks on a message that `say_beside_the_clock` has shown. For one window of ours, from the
+/// thread that made it, as long as the program runs. False: somebody else was first, or it is no window of ours.
+pub fn hear_notices(window: isize, clicked: impl Fn() + Send + Sync + 'static) -> bool {
+    unsafe extern "system" fn hear(window: HWND, what: u32, w: usize, l: isize) -> isize {
+        let notices = NOTICES.get();
+        // Whoever made the icon chose the number of its message. What happened is in the lower half of the last word.
+        if what >= WM_USER && l as u32 & 0xffff == NIN_BALLOONUSERCLICK {
+            notices.inspect(|n| (n.clicked)());
+        }
+        // SAFETY: the function that Windows had there before, or none in the moment before it is known.
+        unsafe {
+            match notices {
+                Some(n) => CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(n.before), window, what, w, l),
+                None => DefWindowProcW(window, what, w, l),
+            }
+        }
+    }
+    // SAFETY: the function stays as long as the program, and the one before it is kept and still called.
+    unsafe {
+        let before = GetWindowLongPtrW(window as _, GWLP_WNDPROC);
+        before != 0
+            && NOTICES.set(Notices { before, clicked: Box::new(clicked) }).is_ok()
+            && SetWindowLongPtrW(window as _, GWLP_WNDPROC, hear as *const () as isize) != 0
+    }
 }
 
 /// Where Windows looks for what starts together with it, for this user only.
