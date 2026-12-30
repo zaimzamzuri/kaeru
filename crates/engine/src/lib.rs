@@ -17,7 +17,6 @@ pub mod estimate;
 pub mod hide;
 #[cfg(windows)]
 pub mod holders;
-#[cfg(windows)]
 pub mod keep;
 pub mod leave;
 #[cfg(windows)]

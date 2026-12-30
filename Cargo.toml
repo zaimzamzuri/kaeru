@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/link", "crates/service", "crates/cli", "apps/desktop/src-tauri"]
+members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/offsite", "crates/link", "crates/service", "crates/cli", "apps/desktop/src-tauri"]
 # The window needs the system's web view and is built when the app is put together: cargo build -p desktop
-default-members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/link", "crates/service", "crates/cli"]
+default-members = ["crates/platform", "crates/engine", "crates/sync", "crates/portal", "crates/offsite", "crates/link", "crates/service", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,15 +15,19 @@ engine = { path = "crates/engine" }
 sync = { path = "crates/sync" }
 link = { path = "crates/link" }
 portal = { path = "crates/portal" }
+offsite = { path = "crates/offsite" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
+age = { version = "0.13", default-features = false }
 blake3 = "1"
+fastcdc = { version = "5", default-features = false }
 flate2 = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+hmac = "0.13"
 if-addrs = "0.16"
 libc = "0.2"
 png = "0.18"
@@ -33,6 +37,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 sha2 = "0.11"
 snow = { version = "0.10.3", default-features = false, features = ["std", "use-blake2", "use-chacha20poly1305", "use-curve25519", "use-getrandom"] }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "io-util", "net"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+zstd = { version = "0.14", default-features = false }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tempfile = "3"
 windows-sys = "0.61"

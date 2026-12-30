@@ -1,0 +1,44 @@
+This is a backup, made by Kaeru. Please do not change or remove anything in here.
+
+Everything in it is sealed. Without the password, or the recovery key, nobody can
+open it: not the owner of this storage, and not the makers of Kaeru either.
+
+
+TO GET YOUR FILES BACK
+
+With Kaeru: Backups, "Open a backup somewhere else", then this place and the password.
+
+
+WITHOUT KAERU
+
+Nothing in here is a secret way of Kaeru's own. You need:
+
+  1. this whole folder, on your computer
+  2. Python 3               https://python.org
+  3. age, version 1.3 or later    https://age-encryption.org
+  4. zstd                   https://facebook.github.io/zstd
+
+Then, in this folder:
+
+  python3 restore.py                       shows the dates
+  python3 restore.py DATE FOLDER           brings that date back into FOLDER
+  python3 restore.py DATE FOLDER PATH      only this file or folder
+
+It asks for the password. If you have the recovery key, write it into a file and add
+"--key THAT-FILE".
+
+
+WHAT IS WHAT
+
+  kaeru.json   the number of this backup, and its public key
+  key.age      the secret key, sealed with your password (age, scrypt)
+  dates/       one file for each date, sealed for the public key (age). In it is JSON:
+               how many files there are, and which parts their list has. The line below
+               it is a mark (HMAC-SHA256) that only this backup can make.
+  packs/       the parts of all files and lists, about 16 MB together, sealed the same
+               way. The name of each is the SHA-256 of what is in it.
+
+A part is named by its pack, where it begins in there (after opening), how many bytes
+it has there, how many it has in the end, and its BLAKE3. If the two sizes differ it is
+packed with zstd. The list has one line of JSON for each file and folder. Times are
+counted in steps of 100 nanoseconds since the year 1601.
