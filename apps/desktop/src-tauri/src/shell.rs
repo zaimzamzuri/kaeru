@@ -68,6 +68,7 @@ pub struct Shell {
     kept: Mutex<Kept>,
     jobs: Mutex<BTreeMap<i64, Brief>>,
     backups: Mutex<BTreeMap<i64, Known>>,
+    fars: Mutex<BTreeMap<i64, Known>>,
     others: Mutex<Option<Others>>,
     /// The page with which the next window begins.
     pub page: Mutex<Option<String>>,
@@ -145,6 +146,26 @@ fn told(before: Option<Known>, backup: &Value) -> (Known, Option<(&'static str, 
             Some(("A backup needs a look", format!("{name}: {why}")))
         } else if now.done && !b.done {
             Some(("The first backup is done", format!("{name} is safe now.")))
+        } else {
+            None
+        }
+    });
+    (now, news)
+}
+
+/// The same for one far away. A line that is away for a moment is no trouble: it tries again by itself.
+fn far_told(before: Option<Known>, far: &Value) -> (Known, Option<(&'static str, String)>) {
+    let trouble = match far["work"].is_null() {
+        true => far["vain"].as_u64().unwrap_or(0) >= 3,
+        false => before.is_some_and(|b| b.trouble),
+    };
+    let now = Known { done: !far["done"].is_null(), trouble };
+    let name = far["name"].as_str().unwrap_or_default();
+    let news = before.and_then(|b| {
+        if now.trouble && !b.trouble {
+            Some(("An offsite backup is behind", format!("{name}: {}", far["problem"].as_str().unwrap_or_default())))
+        } else if now.done && !b.done {
+            Some(("The first offsite backup is done", format!("{name} is safe there now.")))
         } else {
             None
         }
@@ -297,6 +318,7 @@ impl Shell {
             kept: Mutex::new(kept),
             jobs: Mutex::default(),
             backups: Mutex::default(),
+            fars: Mutex::default(),
             others: Mutex::default(),
             page: Mutex::default(),
             theme: Mutex::new("system".into()),
@@ -361,6 +383,32 @@ impl Shell {
         let news = {
             let mut all = self.backups.lock().unwrap();
             let (now, news) = told(all.get(&id).copied(), backup);
+            all.insert(id, now);
+            news
+        };
+        if let Some((title, text)) = news
+            && self.notify.load(Ordering::Relaxed)
+            && app.get_webview_window(WINDOW).is_none()
+        {
+            tray::say(app, title, &text);
+        }
+    }
+
+    pub fn fars(&self, all: &Value) {
+        let all = all.as_array().into_iter().flatten().filter_map(|f| Some((f["id"].as_i64()?, far_told(None, f).0)));
+        *self.fars.lock().unwrap() = all.collect();
+    }
+
+    pub fn far(&self, app: &AppHandle, event: &Value) {
+        if let Some(gone) = event["gone"].as_i64() {
+            self.fars.lock().unwrap().remove(&gone);
+            return;
+        }
+        let far = &event["backup"];
+        let id = far["id"].as_i64().unwrap_or(0);
+        let news = {
+            let mut all = self.fars.lock().unwrap();
+            let (now, news) = far_told(all.get(&id).copied(), far);
             all.insert(id, now);
             news
         };
@@ -569,6 +617,24 @@ mod tests {
         assert_eq!(news(None, &done), None);
         assert_eq!(news(Some(&runs), &brief("paused")), None, "the user did that");
         assert!(news(Some(&runs), &brief("waiting_answer")).is_some());
+    }
+
+    #[test]
+    fn one_far_away_is_behind_only_after_some_tries() {
+        let f = |vain: u32, done: Value, works: bool| json!({ "name": "Mine", "done": done, "vain": vain, "problem": "no line", "work": if works { json!({}) } else { Value::Null } });
+        let mut before = None;
+        let mut say = |f: Value| {
+            let (now, news) = far_told(before, &f);
+            before = Some(now);
+            news.map(|n| n.0)
+        };
+        assert_eq!((say(f(0, Value::Null, true)), say(f(1, Value::Null, false))), (None, None));
+        assert_eq!(say(f(0, json!(5), false)), Some("The first offsite backup is done"));
+        assert_eq!(
+            (say(f(2, json!(5), false)), say(f(3, json!(5), false))),
+            (None, Some("An offsite backup is behind"))
+        );
+        assert_eq!((say(f(3, json!(5), true)), say(f(4, json!(5), false))), (None, None));
     }
 
     #[test]

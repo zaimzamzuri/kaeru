@@ -4,6 +4,7 @@
 #   sudo ./install.sh FOLDER...              installs it, or lets it into more folders
 #   sudo ./install.sh --user NAME FOLDER...  it runs as this user
 #   sudo ./install.sh                        only brings newer programs
+#   sudo ./install.sh ~/.ssh                 offsite backups may use your ssh keys. Kaeru can only read them
 #   sudo ./install.sh remove                 takes it away. Your folders and Kaeru's notes stay
 set -eu
 
@@ -48,7 +49,7 @@ esac
 # The folders from before stay. A drive that is not connected keeps nothing from starting.
 line() { printf 'BindPaths="-%s"\nReadWritePaths="-%s"\n' "$1" "$1"; }
 folders=
-[ ! -f "$unit" ] || folders=$(grep -E '^(BindPaths|ReadWritePaths)=' "$unit" | grep -vF "\"$home/.local/share/kaeru\"" || true)
+[ ! -f "$unit" ] || folders=$(grep -E '^(BindPaths|ReadWritePaths|BindReadOnlyPaths)=' "$unit" | grep -vF "\"$home/.local/share/kaeru\"" || true)
 for folder in "$@"; do
     [ -d "$folder" ] || stop "There is no folder $folder."
     folder=$(cd "$folder" && pwd -P)
@@ -56,6 +57,11 @@ for folder in "$@"; do
         / | /bin | /boot | /dev | /etc | /home | /proc | /root | /run | /sys | /usr | /var | "$home") stop "$folder is too much. Name the folders in it." ;;
         *[\"\\%\$]*) stop "systemd cannot take a folder with one of \" \\ % \$ in its name: $folder" ;;
     esac
+    if [ "$folder" = "$home/.ssh" ]; then
+        keys="BindReadOnlyPaths=\"-$folder\""
+        printf '%s\n' "$folders" | grep -qxF "$keys" || folders=$(printf '%s\n%s' "$folders" "$keys")
+        continue
+    fi
     printf '%s\n' "$folders" | grep -qxF "BindPaths=\"-$folder\"" || folders=$(printf '%s\n%s' "$folders" "$(line "$folder")")
     if ! setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups test -w "$folder"; then
         echo "Careful: $user may not write into $folder. Until that is allowed, Kaeru cannot keep it the same."

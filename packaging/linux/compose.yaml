@@ -2,6 +2,7 @@
 # docker compose exec kaeru kaeru sync on         your other computers can reach it
 # docker compose exec kaeru kaeru sync code       shows a code for one of them
 # docker compose exec kaeru kaeru sync help       everything else
+# docker compose exec kaeru kaeru offsite help    sealed backups in S3 storage or another folder. It has no ssh
 services:
   kaeru:
     build: .

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { asCode, backupSays, day, drive, ejectSays, every, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, time, verdict, whoSays } from "./format";
-import type { Backup, Check, HiddenFolder, Holder, Job, Share, Who } from "./types";
+import { asCode, backupSays, day, drive, ejectSays, every, farPart, farSays, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, smallDay, time, verdict, whoSays } from "./format";
+import type { Backup, Check, Far, FarWork, HiddenFolder, Holder, Job, Share, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
   expect([0, 999, 1024, 3 * 2 ** 29, 150 * 2 ** 30].map(size)).toEqual(["0 B", "999 B", "1.0 KB", "1.5 GB", "150 GB"]);
@@ -90,4 +90,19 @@ test("a shared folder says with whom it is the same", () => {
   // Never whole before it is.
   expect([sharePart(s()), sharePart(s({ state: "busy", get: { files: 1, bytes: 100 } })), sharePart(s({ state: "busy", get: { files: 1, bytes: 0 } })), sharePart(s({ state: "looking", reading: { files: 1, bytes: 5, of: 10 } }))]).toEqual([null, 0.75, 0.999, 0.5]);
   expect([asCode("k7qf 2m9x-tr4h99"), asCode("k7qf2"), asCode("")]).toEqual(["K7QF-2M9X-TR4H", "K7QF-2", ""]);
+});
+
+test("a backup far away never says that it is safe while it is not", () => {
+  const now = Date.now();
+  const f = (more: object = {}) => ({ sources: [{ name: "Mine" }], dates: [{ at: now, missed: 0, broken: false, computer: "Desk" }], done: now, problem: "", next: now + 60_000 * 5, waits: null, last: { missed: [], online: 0, links: 0, note: "" }, work: null, ...more }) as unknown as Far;
+  const w = (more: object = {}) => ({ what: "backup", phase: "sending", files: 1, all: 100, done: 100, stopping: false, ...more }) as unknown as FarWork;
+  expect(farSays(f())).toMatchObject({ mood: "happy", title: expect.stringMatching(/^Last backup today/) });
+  expect(farSays(f({ dates: [], done: null, work: w() }))).toEqual({ mood: "awake", title: "Sends", about: "Nothing is safe there before this is done" });
+  expect(farSays(f({ dates: [], done: null, problem: "No line." }))).toMatchObject({ mood: "asks", title: "Nothing is safe there yet", about: expect.stringMatching(/^No line. It tries again/) });
+  expect(farSays(f({ problem: "No line." }))).toMatchObject({ mood: "asks", title: expect.stringMatching(/^It is behind. Last backup today/) });
+  expect(farSays(f({ last: { missed: [["a", "b"]], online: 0, links: 0, note: "" } }))).toMatchObject({ mood: "asks", about: expect.stringMatching(/^1 file could not be read/) });
+  expect([farSays(f({ sources: [] })).mood, farSays(f({ waits: "metered" })).about]).toEqual(["asleep", "It waits for a connection that is not metered"]);
+  // Never whole before it is.
+  expect([farPart(w()), farPart(w({ phase: "looking" })), farPart(w({ what: "learn", phase: "fetching" })), farPart(w({ done: 25 }))]).toEqual([0.999, null, null, 0.25]);
+  expect([smallDay(new Date(2026, 11, 22).getTime(), new Date(2026, 11, 30).getTime())[0], smallDay(now)]).toEqual([day(new Date(2026, 11, 22).getTime(), new Date(2026, 11, 30).getTime())[0], "today"]);
 });

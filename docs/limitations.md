@@ -13,10 +13,17 @@
 - **A backup sees that a file has changed by its size and its time.** A program that changes a file and puts its old time back, as VeraCrypt can do with its containers, is not noticed.
 - **Files that another program holds open** are not in a backup in their newest state, for example Outlook's while it runs. The last version that could be read stays, and Kaeru names them.
 - **A large file with a small change is stored again as a whole.** That is the price of ordinary files.
-- **Backups are not encrypted.** Whoever has the drive can read them. Use an encrypted drive if that matters.
+- **Backups on a drive are not encrypted.** Whoever has the drive can read them. Use an encrypted drive if that matters, or a sealed backup: *Offsite* also takes a folder.
 - **A backup on the same disk helps against mistakes, not against a broken disk.** Kaeru says so where it finds it.
 - **Whoever can write to the drive can also change a backup.** Files in it are write-protected against mistakes. A check finds what was changed, and the next run copies it again if the original is still there.
 - **On drives without hard links (exFAT, FAT32) a date holds only what was new.** Kaeru puts it together when it restores. By hand you have to look in older dates too, and `Read me.txt` says so. This was tested by switching hard links off, not on such a drive.
+- **Without its password and its recovery key an offsite backup is lost.** Kaeru stores neither, and nobody can open it another way.
+- **An offsite backup goes to S3 storage, to a server with `ssh`, or into a folder.** Google Drive, OneDrive and Dropbox are left out. S3 was tried with a program that speaks it, and not with a provider.
+- **Whoever owns the place can remove an offsite backup.** Nobody there can read or change it unnoticed, but Kaeru cannot keep it from being deleted. Some providers have a lock for that, which Kaeru does not set.
+- **One offsite backup belongs to one computer at a time.** Another computer can open it, bring files back, and take it over.
+- **What S3 storage costs is not shown.** Prices differ, and some providers want money for deleting early or for fetching.
+- **An offsite backup keeps contents, names and times,** on a Mac and on Linux also permissions and links. Owners, attributes, extra streams and, on Windows, links stay behind.
+- **Only Windows says whether a connection is metered.** On a Mac and on Linux Kaeru sends whenever something is due.
 - **Folders are kept the same only while Kaeru runs on both computers.** Whoever was away catches up afterwards.
 - **There is no way through the internet.** The computers have to be in the same network, or in a private tunnel such as a VPN.
 - **Sync was tried between one Windows computer and one Mac** in a home network, between Windows and Linux on one computer, and with two and three copies of Kaeru on one computer. Two Windows computers, a VPN and large networks were not tried.
@@ -26,15 +33,15 @@
 - **The clipboard goes over only while both computers are there.** It takes texts, links and pictures up to 16 MB. What waits for a click is gone when Kaeru ends.
 - **What is copied goes over by itself without a check of what it says,** except for what looks like a password, and that is guessed. Switch it on only for computers that are yours.
 - **On a Mac the clipboard goes over only by hand and only as text,** because Kaeru does not listen to it there.
-- **On a Mac there are only sync, sending and the page for phones,** on the command line. No window, no copying, no backups, and it does not start by itself after a restart.
-- **On Linux there is the same as on a Mac,** without a clipboard. It was tried on Debian and Ubuntu, with systemd and in Docker, all in a virtual computer. The programs for ARM64 were only tried in an emulated processor.
+- **On a Mac there are only sync, sending, the page for phones and offsite backups,** on the command line. No window, no copying, no backups on a drive with ordinary files, and it does not start by itself after a restart.
+- **On Linux there is the same as on a Mac,** without a clipboard. In a container an offsite backup cannot go through `ssh`. It was tried on Debian and Ubuntu, with systemd and in Docker, all in a virtual computer. The programs for ARM64 were only tried in an emulated processor.
 - **On Linux every folder is listened to on its own,** and the system allows only so many (`fs.inotify.max_user_watches`). Beyond that Kaeru looks at everything regularly, says so, and a change goes over later.
 - **Two files on Linux that Windows takes for one,** such as `A.txt` and `a.txt`: the second one stays where it is and is named. The mark "hidden" and the date when a file was made do not arrive there.
 - **A server that was let into a folder later has to start again for it.** The installer does that. A drive that was connected after the start is only seen after `sudo systemctl restart kaeru`.
 - **A container cannot be found by itself.** Give its address: `kaeru sync pair CODE ADDRESS`.
 - **Between a Mac and Windows** the Finder's tags and extended attributes, links and the mark that makes a file a program do not go along. A program on a Mac stays one when a new version of it comes. An app of the Mac is a folder with links in it, so do not put apps into a shared folder.
 - **Names that Windows cannot have,** such as `a:b.txt` or `con.txt`, stay on the Mac or on Linux, and Kaeru names them there.
-- **On a Mac and on Linux the key of the computer is not sealed.** It lies in a folder that only this user can open, as the keys of `ssh` do.
+- **On a Mac and on Linux the key of the computer and the keys of S3 storage are not sealed.** They lie in a folder that only this user can open, as the keys of `ssh` do.
 - **Sync copies contents, names, times and attributes.** Permissions and extra streams stay behind. If only the time of a file changes, nobody else hears of it. Links and files that are only online are left out.
 - **What you change in a folder that only takes stays here.** It is neither sent nor undone, until somebody changes the same file elsewhere.
 - **On Windows, USB drives are looked at every ten minutes** and not listened to, so that Windows can let go of them.

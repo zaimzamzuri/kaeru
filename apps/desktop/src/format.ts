@@ -155,6 +155,8 @@ export function day(at: number, now = Date.now()): string {
   if (ago === 1) return "Yesterday";
   return new Date(at).toLocaleDateString(undefined, ago > 300 ? { day: "numeric", month: "short", year: "numeric" } : { weekday: "short", day: "numeric", month: "short" });
 }
+/** The same inside of a sentence. */
+export const smallDay = (at: number, now = Date.now()) => day(at, now).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase());
 export const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
 export const long = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
 
@@ -163,7 +165,7 @@ export const every = (n: number) => EVERY.find(([m]) => m === n)?.[1] ?? `Every 
 
 /** How a backup is doing. It never says that something is safe while it is not. */
 export function backupSays(b: Backup, job: Job | null): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
-  const last = b.done !== null && b.dates.length > 0 ? `Last backup ${day(b.done).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(b.done)}` : "";
+  const last = b.done !== null && b.dates.length > 0 ? `Last backup ${smallDay(b.done)}, ${clock(b.done)}` : "";
   const said = (mood: "happy" | "asks" | "awake" | "asleep", title: string, about = last) => ({ mood, title, about });
   if (job && !isOver(job.state)) {
     if (job.state === "waiting_device") return said("asleep", `Waits for ${b.drive}`);
@@ -188,10 +190,9 @@ export const farPart = (w: FarWork): number | null => (["sending", "fetching", "
 
 /** How a backup far away is doing. It never says that something is safe while it is not. */
 export function farSays(f: Far): { mood: "happy" | "asks" | "awake" | "asleep"; title: string; about: string } {
-  const small = (t: string) => t.replace(/^[TY]/, (l) => l.toLowerCase());
   const at = (ms: number) => (ms <= Date.now() + 60_000 ? "soon" : `${day(ms) === "Today" ? "" : `${ms - Date.now() < 86_400_000 * 2 && new Date(ms).getDate() !== new Date().getDate() ? "tomorrow" : day(ms)} `}at ${clock(ms)}`);
   const none = f.dates.length === 0;
-  const last = none ? "Nothing is safe there yet" : `Last backup ${small(day(f.done ?? f.dates[0].at))}, ${clock(f.done ?? f.dates[0].at)}`;
+  const last = none ? "Nothing is safe there yet" : `Last backup ${smallDay(f.done ?? f.dates[0].at)}, ${clock(f.done ?? f.dates[0].at)}`;
   const said = (mood: "happy" | "asks" | "awake" | "asleep", title: string, about = last) => ({ mood, title, about });
   const w = f.work;
   if (w) {
@@ -202,7 +203,7 @@ export function farSays(f: Far): { mood: "happy" | "asks" | "awake" | "asleep"; 
     if (w.what === "learn") return said("awake", "Learns what is there");
     return said("awake", { looking: "Looks for what has changed", sending: "Sends", listing: "Writes the list", tidying: "Removes old dates", fetching: "Fetches", checking: "Looks whether all is there" }[w.phase], none ? "Nothing is safe there before this is done" : last);
   }
-  if (f.sources.length === 0) return said("asleep", "Opened, for restoring", none ? "" : `The last date is of ${small(day(f.dates[0].at))}, ${clock(f.dates[0].at)}${f.dates[0].computer ? `, from ${f.dates[0].computer}` : ""}`);
+  if (f.sources.length === 0) return said("asleep", "Opened, for restoring", none ? "" : `The last date is from ${smallDay(f.dates[0].at)}, ${clock(f.dates[0].at)}${f.dates[0].computer ? `, from ${f.dates[0].computer}` : ""}`);
   const next = f.waits === "metered" ? "It waits for a connection that is not metered" : f.waits === "battery" ? "It waits for the plug" : f.next !== null ? `The next one ${at(f.next)}` : every(0);
   if (f.problem) return said("asks", none ? "Nothing is safe there yet" : `It is behind. ${last}`, `${f.problem} ${f.next !== null ? `It tries again ${at(f.next)}.` : ""}`.trim());
   if (none) return said("asleep", last, next);
@@ -225,7 +226,7 @@ export function shareSays(s: Share): { mood: "happy" | "asks" | "awake" | "aslee
     case "paused": return said("asleep", "Paused");
     case "missing": return said("asks", "The folder is not there", s.why);
     case "looking": return s.reading.of > 0 ? said("awake", "Reads the files for the first time", `${size(s.reading.bytes)} of ${size(s.reading.of)}`) : said("awake", "Looks at the files");
-    case "waiting": return said("asleep", s.why || "Waits for the others", s.same ? `The same ${day(s.same).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(s.same)}` : "");
+    case "waiting": return said("asleep", s.why || "Waits for the others", s.same ? `The same ${smallDay(s.same)}, ${clock(s.same)}` : "");
     case "comparing": return said("awake", "Compares");
     case "ready": return said("awake", "Ready", "Nothing was copied yet");
     case "busy": return said("awake", s.get.files > 0 && s.send.files > 0 ? "Fetches and sends" : s.send.files > 0 ? "Sends" : s.get.files > 0 ? "Fetches" : "At work");
@@ -242,7 +243,7 @@ export function sharePart(s: Share): number | null {
 }
 
 export const deviceSays = (d: Device) =>
-  d.paused ? "Paused" : d.connected ? "Connected" : d.seen ? `Away since ${day(d.seen).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(d.seen)}` : "Not seen yet";
+  d.paused ? "Paused" : d.connected ? "Connected" : d.seen ? `Away since ${smallDay(d.seen)}, ${clock(d.seen)}` : "Not seen yet";
 
 /** A code as it is written: capital letters in groups of four. */
 export const asCode = (typed: string) => (typed.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12).match(/.{1,4}/g) ?? []).join("-");
@@ -250,7 +251,7 @@ export const asCode = (typed: string) => (typed.toUpperCase().replace(/[^A-Z0-9]
 /** How it is with something that is sent once. */
 export function parcelSays(p: Parcel): string {
   const all = `${files(p.files)}, ${size(p.bytes)}`;
-  const long = p.ended ? `, ${day(p.ended).replace(/^[TY]/, (l) => l.toLowerCase())}, ${clock(p.ended)}` : "";
+  const long = p.ended ? `, ${smallDay(p.ended)}, ${clock(p.ended)}` : "";
   switch (p.stage) {
     case "counting": return `Looks at the files, ${all} so far`;
     case "asked": return p.out ? `Waits for ${p.name}. ${all}` : all;

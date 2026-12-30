@@ -31,4 +31,8 @@ packs/3f/3f9c….age             the parts of all files and lists, about 16 MB t
 
 **A place that cannot be reached is not an empty one.** Kaeru looks for the number of the backup before every run. If another one answers, or none where there was one, it stops and says so.
 
+**Links and permissions.** On a Mac and on Linux a list also says who may read, write and start a file, and where a link leads. Links are made last when something is brought back, so nothing is written through them. Who owned a file is not kept: on another computer that would be somebody else.
+
+**It waits when bytes cost money.** On a metered connection it does not begin by itself, and stops if the connection becomes one. On battery it goes on, unless the user says otherwise. Both can be changed for each backup, and "back up now" always goes. Only Windows says whether a connection is metered.
+
 **What it does not do.** It is not a copy of what you have now, but of what you had: for folders that are the same everywhere there is sync. Google Drive, OneDrive and Dropbox are left out, because they need an application that is registered with each of them.

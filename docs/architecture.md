@@ -11,6 +11,7 @@
        crates/engine     queue, copying, notes (SQLite)
        crates/sync       other computers (only when switched on)
        crates/portal     the page for phones (only when switched on)
+       crates/offsite    sealed backups somewhere else (only when there is one)
        crates/platform   Windows, macOS, Linux: files, disks, clipboard
 ```
 
@@ -20,6 +21,7 @@
 | `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
 | `crates/sync` | the same folder on several computers, and what is sent once: `hub` looks after everything (`hub/send` files, `hub/clip` the clipboard), `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
 | `crates/portal` | the page for phones: `hub` looks after everything, `door` is the web server, `guests` knows who is let in, `places` keeps everybody inside the shared folders, `put` takes files in, `page` is what the phone shows |
+| `crates/offsite` | sealed backups somewhere else: `hub` looks after everything, `run` makes a date, `back` brings files home, `notes` knows what is there, `list` is what a date says, `store` are the kinds of places, `place` is what lies there for people |
 | `crates/link` | the pipe and its messages |
 | `crates/service` | the program that owns the jobs |
 | `crates/cli` | the command line and `kaeru bench` |
@@ -48,6 +50,18 @@ It is a job like any other, so the queue, pauses, crashes, drives that go and fu
 4. `engine/backups.rs` starts what is due, and removes old dates as `keep.rs` says. A date that goes is renamed first, so half of one is never seen as a date.
 
 `estimate.rs` counts the files and copies some of them to the drive and back to measure it. A check reads a date and compares it with its list. What is damaged is noted in `backup.json`, and the next run copies it again.
+
+## A backup somewhere else
+
+`crates/offsite` has a database for each backup with what is there already. [Decision 14](decisions/0014-a-backup-somewhere-else.md) shows what lies at the place, and why it opens without Kaeru.
+
+1. `run` compares every file with the last date by size and time, reads what is new, and cuts it where its content says so. A part whose BLAKE3 sum is known is not sent again.
+2. New parts are packed, sealed with the public key and sent, about 16 MB at a time. Only what has arrived is noted, so a run that was cut goes on there.
+3. The list of the date is cut and sent in the same way. The small file in `dates` comes last, and with it the date counts.
+4. Old dates go by the rules of `keep.rs`, then the packs that no date needs. Every seventh day it looks whether all packs are still there.
+5. `back` asks for the password or the recovery key, checks the mark of the date, and fetches only the packs that are needed. Every file is compared with its BLAKE3 sum before it gets its name.
+
+`store` has three kinds of places behind one small set of steps: a folder, a server (the system's own `ssh` with `sftp`) and S3. The hub tries again by itself after longer and longer breaks.
 
 ## The same folder on several computers
 

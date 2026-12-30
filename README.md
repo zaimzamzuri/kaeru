@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, sealed backups somewhere else, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -11,6 +11,7 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Never shows half a file.** A copy has a hidden name of its own until it is whole. What was there before stays untouched until then.
 - **Moves without risk.** An original is removed only after its copy was read again from the disk, compared, and has its final name.
 - **Keeps every version.** A backup is a folder for each date with ordinary files in it, readable on any computer without Kaeru. What did not change takes no room. Jump from date to date, find a file, and bring it back beside the one you have or where it was. Before the first one starts you see how many GB there are, how fast the drive really is and how long it takes.
+- **Keeps a sealed copy far away.** S3 storage of any provider, a server with `ssh`, or a folder on another disk. Everything is locked on this computer before it leaves, and nothing is sent twice, even if a large file changed only a little. Before it starts you see how many GB there are and how many days they take on your line. It waits on a metered connection. Any date, or a single file of it, comes back with your password, on a new computer too, and without Kaeru as well: `Read me.txt` and a small program lie beside it.
 - **Keeps folders the same on your computers.** They talk straight to each other in your own network, sealed, without an account or a server. Connect them once with a code, share a folder, and see how many GB go which way and how long that takes before you press Start. What is replaced is kept as an old version, and what was changed on two computers is kept twice. It is off until you turn it on. This part also runs on a Mac, and on a Linux server that is always there.
 - **Sends something once.** Drop files on the window, choose a computer, and they are on their way. The other side is asked first and says where they go. Nothing there is replaced, and after a break it goes on where it was. What you copied goes the same way: with a click, or by itself between computers where you switch that on. What looks like a password never goes by itself.
 - **Opens your folders on your phone.** The phone needs no app: its browser opens a page of this computer, only in your own network and sealed. Point its camera at a picture once. You choose the folders and what may be done in each: look and fetch, also bring files, or change everything. Photos, films and music play right there, several files come as one archive, and a file on its way goes on after a break. Backups can be opened too, date by date, only to look and fetch. It is off until you turn it on.
@@ -44,6 +45,9 @@ kaeru eject F: --pause
 kaeru backup estimate D:\work F:\Kaeru
 kaeru backup new D:\work F:\Kaeru --every 60
 kaeru backup restore 1 latest work\plan.docx --to D:\back
+kaeru offsite estimate D:\work --at ssh://me@server/~/backup
+kaeru offsite new D:\work --at ssh://me@server/~/backup --every 1440
+kaeru offsite restore 1 latest work\plan.docx --to D:\back
 kaeru sync on
 kaeru sync code
 kaeru sync share D:\work Laptop
@@ -56,11 +60,11 @@ kaeru phone code
 
 `Kaeru.exe --background` starts without a window. *Start with Windows* and *Kaeru in Explorer's menu* ("Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both) are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes them out of Windows again and shows every folder that Kaeru has hidden.
 
-Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port. Only sync and the page for phones do, when you switch them on, and they talk only to computers and devices that you let in with a code.
+Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port. Only sync and the page for phones do, when you switch them on, and they talk only to computers and devices that you let in with a code. An offsite backup talks only to the place you gave it.
 
 ## On a Mac
 
-There Kaeru keeps folders the same, with your Windows computers and with other Macs, sends files and texts to them (`kaeru send help`), and has the page for phones (`kaeru phone help`). Nothing else yet: no window, no copying, no backups. Put `kaeru-service` into a folder and `kaeru-cli` as `kaeru` into a folder `bin` inside it.
+There Kaeru keeps folders the same, with your Windows computers and with other Macs, sends files and texts to them (`kaeru send help`), has the page for phones (`kaeru phone help`), and makes offsite backups (`kaeru offsite help`). Nothing else yet: no window, no copying, no backups on a drive. Put `kaeru-service` into a folder and `kaeru-cli` as `kaeru` into a folder `bin` inside it.
 
 ```
 kaeru sync on
@@ -91,6 +95,8 @@ docker compose up -d --build
 docker compose exec kaeru kaeru sync on
 docker compose exec kaeru kaeru sync code
 ```
+
+A server can also keep its folders sealed somewhere else: `kaeru offsite help`. For a place that `ssh` reaches, let it read your keys once with `sudo ./install.sh ~/.ssh`. In the container there is no `ssh`, only S3 storage and folders.
 
 Either way it has no rights over the system and never runs as root. [Why it is like that](docs/decisions/0013-linux-for-servers.md).
 
