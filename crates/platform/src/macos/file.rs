@@ -1,59 +1,20 @@
-//! Files: knowing them again, and putting a finished one in its place in one step.
-//!
-//! Times and attributes are written as Windows writes them, because that is how the computers tell each other of them.
+//! Files: their times and marks, their real names, and the one step that gives a finished file its name.
 
-use super::{NOT_THERE, text, worked};
-use crate::{Stamp, Way};
+use crate::Stamp;
+use crate::unix::{HIDDEN, ONLINE, READONLY, moment, text, ticks, worked};
+use std::ffi::CStr;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::macos::fs::{FileTimesExt, MetadataExt};
-use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
-
-const READONLY: u32 = 0x1;
-const HIDDEN: u32 = 0x2;
-/// Reading it would download it.
-const ONLINE: u32 = 0x0040_0000;
 
 /// Marks of a file, from `sys/stat.h`.
 const UF_IMMUTABLE: u32 = 0x2;
 const UF_HIDDEN: u32 = 0x8000;
 const SF_IMMUTABLE: u32 = 0x2_0000;
 const SF_DATALESS: u32 = 0x4000_0000;
-
-/// Windows counts from 1601 in steps of 100 nanoseconds, macOS from 1970.
-const BETWEEN: i64 = 116_444_736_000_000_000;
-
-/// Opens a file to read it. Nobody can be kept from writing to it here. A link is not followed.
-pub fn open_source(path: &Path, _: Way, _: bool) -> io::Result<File> {
-    OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
-}
-
-/// Opens the unfinished copy, and makes it if it is new.
-pub fn open_part(path: &Path, _: Way, new: bool) -> io::Result<File> {
-    let mut how = OpenOptions::new();
-    how.read(true).write(true).create(new).truncate(new).custom_flags(libc::O_NOFOLLOW).open(path)
-}
-
-/// Reads until the buffer is full or the file ends.
-pub fn read_at(file: &File, _: Way, buffer: &mut [u8], at: u64) -> io::Result<usize> {
-    let mut got = 0;
-    while got < buffer.len() {
-        match file.read_at(&mut buffer[got..], at + got as u64) {
-            Ok(0) => break,
-            Ok(n) => got += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(got)
-}
-
-pub fn write_at(file: &File, data: &[u8], at: u64) -> io::Result<()> {
-    file.write_all_at(data, at)
-}
 
 /// Comes back when nothing that is written later can reach the disk before this. That is what a crash must not mix up, and
 /// waiting until every disk has emptied its own memory takes many times longer.
@@ -67,7 +28,6 @@ pub fn settle(file: &File) -> io::Result<()> {
 }
 
 pub fn stamp(meta: &Metadata) -> Stamp {
-    let ticks = |seconds: i64, nanos: i64| (seconds * 10_000_000 + nanos / 100 + BETWEEN).max(0) as u64;
     let (flags, mut attributes) = (meta.st_flags(), 0);
     let locked = flags & (UF_IMMUTABLE | SF_IMMUTABLE) != 0;
     // Folders are not locked by this on Windows, so it is only told of files.
@@ -88,38 +48,6 @@ pub fn stamp(meta: &Metadata) -> Stamp {
     }
 }
 
-/// How the file at this place looks. A link is looked at itself, not where it leads.
-pub fn look(path: &Path) -> io::Result<Stamp> {
-    std::fs::symlink_metadata(path).map(|m| stamp(&m))
-}
-
-/// Leads somewhere else, or is no file at all: a pipe or a device, which would never end.
-pub fn is_link(meta: &Metadata) -> bool {
-    !meta.is_file() && !meta.is_dir()
-}
-
-/// Only its name is on this computer. Reading it would download it.
-pub fn is_online_only(attributes: u32) -> bool {
-    attributes & ONLINE != 0
-}
-
-pub fn is_hidden(attributes: u32) -> bool {
-    attributes & HIDDEN != 0
-}
-
-/// Which file this is, whatever its name. It stays the same when the file is renamed.
-pub fn key_of(path: &Path) -> io::Result<String> {
-    std::fs::symlink_metadata(path).map(|m| format!("{:x}:{:x}", m.st_dev(), m.st_ino()))
-}
-
-fn moment(ticks: u64) -> SystemTime {
-    let part = |t: u64| Duration::new(t / 10_000_000, (t % 10_000_000) as u32 * 100);
-    match ticks.checked_sub(BETWEEN as u64) {
-        Some(after) => SystemTime::UNIX_EPOCH + part(after),
-        None => SystemTime::UNIX_EPOCH - part(BETWEEN as u64 - ticks),
-    }
-}
-
 /// Gives a copy the times of its original.
 pub fn set_times(file: &File, like: &Stamp) -> io::Result<()> {
     let mut times = std::fs::FileTimes::new().set_modified(moment(like.modified));
@@ -127,10 +55,6 @@ pub fn set_times(file: &File, like: &Stamp) -> io::Result<()> {
         times = times.set_created(moment(like.created));
     }
     file.set_times(times)
-}
-
-pub fn set_folder_times(path: &Path, like: &Stamp) -> io::Result<()> {
-    set_times(&OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?, like)
 }
 
 /// The rights and marks that something should have, from those that it has.
@@ -184,59 +108,10 @@ pub fn set_hidden(path: &Path, hidden: bool) -> io::Result<()> {
     if new == flags { Ok(()) } else { mark(path, new) }
 }
 
-/// Somebody may write to it or remove it again. Nothing happens if that is so already.
-pub fn unlock(path: &Path) -> io::Result<()> {
-    let now = look(path)?;
-    if now.attributes & READONLY == 0 {
-        return Ok(());
-    }
-    set_attributes(path, &Stamp { attributes: now.attributes & !READONLY, ..now })
-}
-
-/// Gives a finished file its real name in one step. What is written later reaches the disk after this. Without `replace` it
-/// fails if there is a file of that name.
-pub fn publish(part: &Path, name: &Path, replace: bool) -> io::Result<()> {
-    if replace {
-        may_run(part, name);
-        std::fs::rename(part, name)?;
-    } else {
-        // SAFETY: both paths end with a zero and live as long as the call.
-        let done = worked(unsafe { libc::renamex_np(text(part)?.as_ptr(), text(name)?.as_ptr(), libc::RENAME_EXCL) });
-        match done.as_ref().map_err(io::Error::raw_os_error) {
-            Ok(()) => {}
-            // Only other letters for the same name: then what is in the way is the file itself.
-            Err(Some(libc::EEXIST)) if is_same_name(part, name) => std::fs::rename(part, name)?,
-            // Sticks and network drives do not know this step.
-            Err(Some(libc::ENOTSUP | libc::EINVAL)) => match std::fs::symlink_metadata(name) {
-                Err(e) if e.raw_os_error().is_some_and(|c| NOT_THERE.contains(&c)) => std::fs::rename(part, name)?,
-                Err(e) => return Err(e),
-                Ok(_) => return Err(io::Error::from_raw_os_error(libc::EEXIST)),
-            },
-            Err(_) => return done,
-        }
-    }
-    let folder = name.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    settle(&File::open(folder)?)
-}
-
-/// Windows does not know which files may be run as programs. A new version of one that may be run here may be run as well.
-fn may_run(new: &Path, old: &Path) {
-    let mode = |p: &Path| std::fs::symlink_metadata(p).ok().filter(Metadata::is_file).map(|m| m.st_mode() & 0o7777);
-    if let (Some(old), Some(now)) = (mode(old), mode(new))
-        && old & 0o111 & !now != 0
-    {
-        let _ = std::fs::set_permissions(new, PermissionsExt::from_mode(now | old & 0o111));
-    }
-}
-
-fn is_same_name(a: &Path, b: &Path) -> bool {
-    let small = |p: &Path| p.file_name().map(|n| crate::composed(&n.to_string_lossy()).to_lowercase());
-    a.parent() == b.parent() && small(a) == small(b) && key_of(a).is_ok_and(|k| key_of(b).is_ok_and(|l| k == l))
-}
-
-/// Nobody can keep somebody else from renaming or removing a file here.
-pub fn is_in_use(_: &Path) -> bool {
-    false
+/// Gives something another name, unless there is something of that name.
+pub(crate) fn rename_new(from: &CStr, to: &CStr) -> io::Result<()> {
+    // SAFETY: both end with a zero and live as long as the call.
+    worked(unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) })
 }
 
 /// The path as it is really written on the drive, without links.
@@ -262,6 +137,7 @@ pub fn is_within(path: &Path, folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Way, is_link, key_of, look, open_part, open_source, publish, set_folder_times, unlock, write_at};
 
     #[test]
     fn a_finished_file_gets_its_name_in_one_step_and_never_by_accident() {

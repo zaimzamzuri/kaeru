@@ -1202,7 +1202,7 @@ impl Inner {
         if work.stop.load(Ordering::SeqCst) {
             return;
         }
-        let watch = if work.share.place.volume.usb {
+        let watch = if cfg!(windows) && work.share.place.volume.usb {
             None
         } else {
             let its = Arc::downgrade(work);

@@ -374,6 +374,56 @@ fn a_folder_that_is_written_in_two_ways() {
     }
 }
 
+/// The same with large and small letters, also for files, and for one that was changed on both.
+#[test]
+fn a_folder_that_is_written_in_other_letters() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, mut b) = two(dir.path(), json!({}));
+    b.end();
+    a.write("Docs/Deep/Same.txt", "same");
+    a.write("Docs/Text.txt", "of a");
+    b.write("docs/deep/same.TXT", "same");
+    b.write("docs/deep/only b.txt", "only on b");
+    b.write("docs/text.txt", "of b");
+    b.begin();
+    let tree = all_same(&[&a, &b]);
+    // What was there, two folders, and five files: both kept what they had written into the text.
+    assert_eq!(tree.len(), 9, "{tree:#?}");
+    let texts: Vec<_> =
+        tree.iter().filter(|(k, _)| k.to_lowercase().contains("text")).map(|(_, v)| v.as_str()).collect();
+    assert!(texts.contains(&"of a") && texts.contains(&"of b"), "{tree:#?}");
+    for pc in [&a, &b] {
+        assert!(problems(pc).is_empty(), "{:?}", problems(pc));
+    }
+}
+
+/// On Linux two folders can have names that are one for everybody else.
+#[cfg(target_os = "linux")]
+#[test]
+fn two_folders_of_one_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = two(dir.path(), json!({}));
+    a.write("docs/one.txt", "one");
+    b.wait("the first", |_| b.read("docs/one.txt") == "one");
+    a.write("Docs/two.txt", "two");
+    a.wait("the problem", |v| v["shares"][0]["problems"] == 1);
+    let told = problems(&a);
+    assert!(told[0].0 == "Docs" && told[0].1.contains("two of this name"), "{told:?}");
+    // It stays like that, however often everything is looked at, and nothing goes over again and again.
+    let given = a.share()["given"].clone();
+    for _ in 0..3 {
+        a.call("share_look", json!({ "id": a.share()["id"] }));
+        std::thread::sleep(Duration::from_millis(600));
+    }
+    assert_eq!((a.share()["given"].clone(), a.share()["problems"].clone()), (given, json!(1)));
+    assert_eq!((a.read("Docs/two.txt"), a.read("docs/one.txt")), ("two".into(), "one".into()));
+    assert!(!b.at("Docs").exists() && b.read("docs/one.txt") == "one");
+    // With another name it goes over like everything else.
+    std::fs::rename(a.at("Docs"), a.at("More")).unwrap();
+    b.wait("the second", |_| b.read("More/two.txt") == "two");
+    all_same(&[&a, &b]);
+}
+
 /// Somebody writes the name of a folder in another way, or with other letters. Nothing in it goes, not even for a moment.
 #[test]
 fn a_folder_that_gets_another_way_to_write_it() {

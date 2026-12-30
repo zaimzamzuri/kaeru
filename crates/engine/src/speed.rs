@@ -42,9 +42,26 @@ impl Speed {
         Speed { began: now, before, seen: VecDeque::from([(now, 0)]), line, step, last_point: (now, 0) }
     }
 
+    /// For something that goes on where it was: what is there already was not done just now.
+    pub fn from(there: u64) -> Speed {
+        let mut speed = Speed::new(0, Vec::new());
+        speed.again(there);
+        speed
+    }
+
+    fn again(&mut self, written: u64) {
+        let now = Instant::now();
+        self.seen = VecDeque::from([(now, written)]);
+        self.last_point = (now, written);
+    }
+
     /// `written`: all bytes since the beginning of this run.
     pub fn look(&mut self, written: u64) {
         let now = Instant::now();
+        if self.seen.back().is_some_and(|last| written < last.1) {
+            // After a break it has gone back to the last safe point. What is done a second time is no speed.
+            return self.again(written);
+        }
         self.seen.push_back((now, written));
         while self.seen.len() > 2 && now - self.seen[1].0 > WINDOW {
             self.seen.pop_front();
@@ -95,5 +112,20 @@ mod tests {
             speed.look(i * 1024 * 1024);
         }
         assert!(speed.line().len() < POINTS && speed.step >= 4, "{} points of {} s", speed.line().len(), speed.step);
+    }
+
+    #[test]
+    fn after_a_break() {
+        let mut speed = Speed::from(5 << 30);
+        std::thread::sleep(Duration::from_millis(250));
+        speed.look((5 << 30) + 1000);
+        assert!((1..=4000).contains(&speed.now()), "what was there already counts: {}", speed.now());
+        // Back to a safe point, and on from there.
+        speed.look(4 << 30);
+        assert_eq!(speed.now(), 0);
+        speed.last_point.0 -= Duration::from_secs(2);
+        std::thread::sleep(Duration::from_millis(250));
+        speed.look((4 << 30) + 1000);
+        assert!((1..=4000).contains(&speed.now()), "{}", speed.now());
     }
 }

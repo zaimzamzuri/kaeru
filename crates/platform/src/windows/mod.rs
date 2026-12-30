@@ -44,6 +44,9 @@ use std::path::{Component, Path, PathBuf, Prefix};
 
 /// How the system is called.
 pub const SYSTEM: &str = "Windows";
+/// Whether an ä of one letter and an ä of two are two names here, and whether large and small letters are.
+pub const TWO_WAYS: bool = true;
+pub const TWO_CASES: bool = false;
 /// What a system keeps for itself at the top of a drive, in small letters.
 pub const OF_THE_SYSTEM: [&str; 7] = [
     "$recycle.bin",

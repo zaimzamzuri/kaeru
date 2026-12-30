@@ -1,6 +1,6 @@
 //! Drives: how to know one again after it was unplugged.
 
-use super::{text, worked};
+use crate::unix::{text, worked};
 use crate::{Kind, Volume};
 use std::ffi::CStr;
 use std::io;

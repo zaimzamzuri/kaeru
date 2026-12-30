@@ -1,18 +1,26 @@
 //! What each system does in its own way. Everything else only knows the functions named here, so another system needs another
-//! module with the same names and nothing else. macOS has those that folders in step need.
+//! module with the same names and nothing else. macOS and Linux have those that folders in step need.
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+pub use unix::*;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 compile_error!(
-    "Kaeru runs on Windows and macOS for now. Another system needs its own module here, see docs/architecture.md."
+    "Kaeru runs on Windows, macOS and Linux for now. Another system needs its own module here, see docs/architecture.md."
 );
 
 use serde::{Deserialize, Serialize};
@@ -78,7 +86,8 @@ pub struct Volume {
 impl Volume {
     /// What FAT32 cannot hold.
     pub fn largest_file(&self) -> u64 {
-        if self.format.eq_ignore_ascii_case("FAT32") || self.format.eq_ignore_ascii_case("FAT") {
+        // Three systems call it by four names.
+        if ["FAT32", "FAT", "msdos", "vfat"].iter().any(|f| self.format.eq_ignore_ascii_case(f)) {
             u64::from(u32::MAX)
         } else {
             u64::MAX
@@ -87,7 +96,9 @@ impl Volume {
 
     /// FAT keeps times in steps of two seconds.
     pub fn coarse_times(&self) -> bool {
-        !["NTFS", "ReFS", "apfs"].iter().any(|f| self.format.eq_ignore_ascii_case(f))
+        let fine =
+            ["NTFS", "ReFS", "apfs", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs", "tmpfs", "overlay", "ntfs3"];
+        !fine.iter().any(|f| self.format.eq_ignore_ascii_case(f))
     }
 }
 

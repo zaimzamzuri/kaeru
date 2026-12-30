@@ -181,6 +181,17 @@ impl Ground {
                     if !names::is_sound(&path) || self.is_left_out(&path) {
                         continue;
                     }
+                    let folders = path.match_indices('\\').map(|(at, _)| at).chain(meta.is_dir().then_some(path.len()));
+                    let mut second = None;
+                    for at in folders {
+                        if second.is_none() && self.is_second(&path[..at])? {
+                            second = Some(path[..at].to_string());
+                        }
+                    }
+                    if let Some(second) = second {
+                        out.missed.insert(second, TWO_NAMES.into());
+                        continue;
+                    }
                     if meta.is_dir() {
                         let new = self.index.row(self.share.n, &names::key(&path))?;
                         // One whose name is written in a new way takes along everything that is in it.
@@ -257,9 +268,9 @@ impl Ground {
     }
 
     /// For the Mac it is the same name whether an ä is one letter or two, so there it is told as it is known already. For
-    /// Windows a second way to write it would be a second name.
+    /// the others a second way to write it is a second name.
     fn spelled(&self, path: String) -> Result<String, End> {
-        if cfg!(target_os = "macos") { self.as_known(&path) } else { Ok(path) }
+        if platform::TWO_WAYS { Ok(path) } else { self.as_known(&path) }
     }
 
     /// The same path with every name in it written as it is known here.
@@ -313,6 +324,8 @@ impl Ground {
                 }
             };
             let mut shared = false;
+            // By these it is seen that something is here twice, written in different ways.
+            let mut here = HashSet::new();
             for entry in list {
                 let name = entry.file_name();
                 let Some(name) = name.to_str() else {
@@ -347,12 +360,18 @@ impl Ground {
                     out.missed.insert(path, ODD_NAME.into());
                     continue;
                 }
-                if meta.is_dir() {
+                let id = number(&names::key(&path));
+                if here.contains(&id) || (meta.is_dir() && self.is_second(&path)?) {
+                    out.missed.insert(path, TWO_NAMES.into());
+                } else if meta.is_dir() {
+                    here.insert(id);
                     shared |= !self.is_only_left(&path)?;
                     folders.push(path);
                 } else {
                     shared = true;
-                    self.one(path, stamp, walk, out)?;
+                    if self.one(path, stamp, walk, out)? {
+                        here.insert(id);
+                    }
                 }
             }
             if !folder.is_empty() {
@@ -370,7 +389,17 @@ impl Ground {
         Ok(self.index.row(self.share.n, &names::key(path))?.is_some_and(|r| r.item.gone && r.own))
     }
 
-    fn one(&self, path: String, stamp: Stamp, walk: &mut Walk, out: &mut Outcome) -> Result<(), End> {
+    /// Something else is known by this name, and both are here. Other computers can only have one of them.
+    fn is_second(&self, path: &str) -> Result<bool, End> {
+        if !platform::TWO_WAYS || (path.is_ascii() && !platform::TWO_CASES) {
+            return Ok(false);
+        }
+        let row = self.index.row(self.share.n, &names::key(path))?;
+        Ok(row.is_some_and(|r| !r.item.gone && r.item.path != path && self.are_two(&r.item.path, path)))
+    }
+
+    /// False: it is the second one of its name, and stays out.
+    fn one(&self, path: String, stamp: Stamp, walk: &mut Walk, out: &mut Outcome) -> Result<bool, End> {
         let key = names::key(&path);
         self.show.files.fetch_add(1, Ordering::Relaxed);
         walk.seen.insert(number(&key));
@@ -378,12 +407,12 @@ impl Ground {
         if !row.as_ref().is_some_and(|r| is_as_known(r, &path, &stamp)) {
             if row.is_some_and(|r| !r.item.gone && r.item.path != path && self.are_two(&r.item.path, &path)) {
                 out.missed.insert(path, TWO_NAMES.into());
-                return Ok(());
+                return Ok(false);
             }
             self.show.to_read.fetch_add(stamp.size, Ordering::Relaxed);
             walk.fresh.push(Fresh { path, stamp });
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Some drives tell names apart that are one name for others: an ä as one letter or as two, or small and large letters.

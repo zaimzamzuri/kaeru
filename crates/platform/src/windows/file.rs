@@ -238,6 +238,11 @@ pub fn is_hidden(attributes: u32) -> bool {
     attributes & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
+/// Here a name says nothing about that. `.gitignore` is a file like any other.
+pub fn is_hidden_name(_: &str) -> bool {
+    false
+}
+
 /// Hides a file or a folder as its properties do, or shows it, and leaves everything else about it as it is. Explorer hears of
 /// it at once.
 pub fn set_hidden(path: &Path, hidden: bool) -> io::Result<()> {

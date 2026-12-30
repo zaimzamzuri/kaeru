@@ -1,20 +1,30 @@
 //! The clipboard of this computer, for what goes to other computers and comes from them.
 
 use crate::jobs::Jobs;
-use sync::clipboard::{About, Clipboard, Given, Tell};
+use std::sync::Arc;
+use sync::clipboard::Clipboard;
+#[cfg(not(target_os = "linux"))]
+use sync::clipboard::{About, Given, Tell};
 
-pub struct Board(#[cfg(windows)] Jobs);
-
-impl Board {
-    #[cfg(windows)]
-    pub fn new(jobs: &Jobs) -> Board {
-        Board(jobs.clone())
-    }
-    #[cfg(not(windows))]
-    pub fn new(_: &Jobs) -> Board {
-        Board()
-    }
+/// The clipboard, if there is one.
+#[cfg(windows)]
+pub fn board(jobs: &Jobs) -> Option<Arc<dyn Clipboard>> {
+    Some(Arc::new(Board(jobs.clone())))
 }
+#[cfg(target_os = "macos")]
+pub fn board(_: &Jobs) -> Option<Arc<dyn Clipboard>> {
+    Some(Arc::new(Board))
+}
+/// On Linux it belongs to the desktop, and Kaeru runs there without one.
+#[cfg(target_os = "linux")]
+pub fn board(_: &Jobs) -> Option<Arc<dyn Clipboard>> {
+    None
+}
+
+#[cfg(windows)]
+struct Board(Jobs);
+#[cfg(target_os = "macos")]
+struct Board;
 
 #[cfg(windows)]
 impl Clipboard for Board {
@@ -45,7 +55,7 @@ impl Clipboard for Board {
 }
 
 /// On a Mac only texts, and only when the user says so.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 impl Clipboard for Board {
     fn give(&self, _: Option<i64>) -> Result<Given, String> {
         let text = platform::clipboard_text().map_err(|e| e.to_string())?;

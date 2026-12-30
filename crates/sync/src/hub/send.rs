@@ -268,7 +268,7 @@ impl Inner {
                 });
                 if stage == Stage::Going {
                     let mut pace = locked(&self.post.pace);
-                    pace.entry(p.n).or_insert_with(|| Speed::new(0, Vec::new())).look(bytes);
+                    pace.entry(p.n).or_insert_with(|| Speed::from(bytes)).look(bytes);
                 }
             }
         }
@@ -561,6 +561,10 @@ impl Inner {
                     Some(conn) => me.fetch_parcel(&p, &job, &conn),
                 }
                 locked(&me.post.jobs).remove(&p.n);
+                // Somebody can have stopped it at the very end, and left the cleaning to this work.
+                if !p.out && me.parcel(p.n).is_none_or(|p| p.stage.is_over()) {
+                    me.clean_up(&p);
+                }
                 me.changed();
                 me.wake();
             });
@@ -758,6 +762,7 @@ impl Inner {
         job.files.store(files, Ordering::Relaxed);
         job.bytes.store(bytes, Ordering::Relaxed);
         job.missed.store(missed, Ordering::Relaxed);
+        *locked(&job.speed) = Speed::from(bytes);
         let open = self.index.open_pieces(p.n)?;
         let need: u64 = open.iter().map(|p| p.is.size - p.safe.min(p.is.size)).sum();
         let free = platform::free_space(&root).map_err(|e| e.to_string())?;

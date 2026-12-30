@@ -54,7 +54,8 @@ fn seen(entry: &std::fs::DirEntry) -> Option<(Entry, PathBuf)> {
     let meta = entry.metadata().ok()?;
     let stamp = platform::stamp(&meta);
     // What has a name that no address can hold could not be fetched either.
-    if !names::is_sound(&name) || platform::is_link(&meta) || platform::is_hidden(stamp.attributes) {
+    let hidden = platform::is_hidden(stamp.attributes) || platform::is_hidden_name(&name);
+    if !names::is_sound(&name) || platform::is_link(&meta) || hidden {
         return None;
     }
     let folder = meta.is_dir();
@@ -348,8 +349,9 @@ mod tests {
         std::fs::write(at("Bilder/a.jpg"), "picture").unwrap();
         std::fs::write(at("Bilder/Übung/ÄPFEL.txt"), "apples").unwrap();
         std::fs::write(at("page.html"), "<script>").unwrap();
-        std::fs::write(at("secret.txt"), "hidden").unwrap();
-        platform::set_hidden(&at("secret.txt"), true).unwrap();
+        let secret = if cfg!(unix) { ".secret.txt" } else { "secret.txt" };
+        std::fs::write(at(secret), "hidden").unwrap();
+        platform::set_hidden(&at(secret), true).unwrap();
         let root = Root::new(dir.path()).unwrap();
         let names = |l: Listing| {
             let mut all: Vec<_> = l.entries.into_iter().map(|e| (e.name, e.within, e.folder, e.size)).collect();

@@ -390,7 +390,7 @@ impl Puller {
             match std::fs::symlink_metadata(long(&path)) {
                 Ok(meta) if meta.is_dir() && !platform::is_link(&meta) => {}
                 Ok(_) => second = self.away_with(&item.path, &path, row.as_ref(), keep)?,
-                Err(e) if is_not_there(&e) => self.no_other_way(&item.path)?,
+                Err(e) if is_not_there(&e) => self.no_other_way(&item.path, true)?,
                 Err(e) => return Err(e.into()),
             }
             self.folders_to(&item.path)?;
@@ -426,26 +426,36 @@ impl Puller {
         Ok(())
     }
 
-    /// For Windows an ä that is one letter and an ä that is two are different names. What is there in the other way gets the
-    /// new one first, otherwise there would be two of it.
-    fn no_other_way(&self, name: &str) -> Result<(), Why> {
-        if !cfg!(windows) || name.is_ascii() {
+    /// What is there already, written in another way, gets the new name first. Otherwise there would be two of it: for Windows
+    /// an ä that is one letter and an ä that is two are different names, and for Linux large and small letters are too.
+    fn no_other_way(&self, name: &str, folder: bool) -> Result<(), Why> {
+        if !platform::TWO_WAYS || (name.is_ascii() && !platform::TWO_CASES) {
             return Ok(());
         }
         let is_there = |p: &str| {
             std::fs::symlink_metadata(long(&names::at(&self.ground.root, p))).is_ok_and(|m| !platform::is_link(&m))
         };
-        let (folder, last) = name.rsplit_once('\\').map_or(("", name), |(f, n)| (f, n));
-        for other in [platform::composed(last), platform::decomposed(last)] {
-            let other = if folder.is_empty() { other.into_owned() } else { format!("{folder}\\{other}") };
-            if other == name || !is_there(&other) || is_there(name) {
-                continue;
-            }
-            let known = self.index().row(self.share(), &names::key(name))?;
-            let known = known.is_some_and(|r| !r.item.gone && r.item.path == other);
-            return Err(if known { Why::Again } else { Why::Look(other) });
+        if is_there(name) {
+            return Ok(());
         }
-        Ok(())
+        let (above, last) = name.rsplit_once('\\').map_or(("", name), |(f, n)| (f, n));
+        let beside = |last: &str| if above.is_empty() { last.to_string() } else { format!("{above}\\{last}") };
+        let row = self.index().row(self.share(), &names::key(name))?.filter(|r| !r.item.gone);
+        let known = row.as_ref().map(|r| r.item.path.rsplit('\\').next().unwrap_or_default().to_string());
+        let ways = [Some(platform::composed(last).into_owned()), Some(platform::decomposed(last).into_owned()), known];
+        let mut other = ways.into_iter().flatten().map(|w| beside(&w)).find(|w| w != name && is_there(w));
+        if other.is_none() && folder && platform::TWO_CASES {
+            // It can be so new that it is not known yet. For a single file the next look finds that, but everything in a folder
+            // would be here twice.
+            let all = std::fs::read_dir(long(&names::at(&self.ground.root, above))).into_iter().flatten().flatten();
+            let all = all.filter_map(|e| platform::told(Path::new(&e.file_name())));
+            other = all.map(|n| beside(&n)).find(|n| names::key(n) == names::key(name) && is_there(n));
+        }
+        match other {
+            None => Ok(()),
+            Some(other) if row.is_some_and(|r| r.item.path == other) => Err(Why::Again),
+            Some(other) => Err(Why::Look(other)),
+        }
     }
 
     /// The folders on the way to something. A file that has the name of one of them has to be looked at first.
@@ -453,7 +463,7 @@ impl Puller {
         let root = &self.ground.root;
         let Some((folder, _)) = name.rsplit_once('\\') else { return Ok(()) };
         for (at, _) in name.match_indices('\\') {
-            self.no_other_way(&name[..at])?;
+            self.no_other_way(&name[..at], true)?;
         }
         let Err(e) = std::fs::create_dir_all(long(&names::at(root, folder))) else { return Ok(()) };
         for (at, _) in name.match_indices('\\') {
@@ -647,7 +657,7 @@ impl Puller {
             // Most files are new, their folder is there, and nothing has their name. Everything else is looked at closely.
             let new = !keep && row.as_ref().is_none_or(|r| r.item.gone);
             if new {
-                self.no_other_way(&now.path)?;
+                self.no_other_way(&now.path, false)?;
             }
             second = if new && platform::publish(part, &path, false).is_ok() {
                 None

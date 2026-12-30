@@ -13,7 +13,7 @@ lab = ["windows-sys/Win32_System_StationsAndDesktops"]
 icu_normalizer.workspace = true
 serde.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
