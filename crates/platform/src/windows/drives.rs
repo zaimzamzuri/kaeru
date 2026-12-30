@@ -1,6 +1,7 @@
 //! Drives that can be taken out: which device they are on, and how Windows is asked to let it go.
 #![allow(non_upper_case_globals, reason = "Windows calls its reasons so")]
 
+use super::log::notes;
 use super::{letters, only_ask_device, read, volume_of};
 use crate::{Kind, Volume};
 use serde::Serialize;
@@ -12,9 +13,6 @@ use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows_sys::Win32::Devices::Properties::DEVPKEY_Device_InstanceId;
 use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDrives};
-use windows_sys::Win32::System::EventLog::{
-    EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderEventXml,
-};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER,
@@ -204,27 +202,12 @@ fn reason(e: u32, kind: PNP_VETO_TYPE) -> String {
 fn blocked_by(device: &str) -> Option<(u32, String)> {
     const WHAT: &str = "*[System[Provider[@Name='Microsoft-Windows-Kernel-PnP'] and (EventID=225) \
                         and TimeCreated[timediff(@SystemTime) <= 30000]]]";
-    // SAFETY: the texts end with a zero, the system is told how much room there is, and what it gives is closed again.
-    unsafe {
-        let flags = EvtQueryChannelPath | EvtQueryReverseDirection;
-        let all = EvtQuery(0, letters("System").as_ptr(), letters(WHAT).as_ptr(), flags);
-        if all == 0 {
-            return None;
-        }
-        let mut out = None;
-        let (mut one, mut count) = (0isize, 0);
-        while out.is_none() && EvtNext(all, 1, &mut one, 500, 0, &mut count) != 0 && count == 1 {
-            let mut room = vec![0u16; 1 << 15];
-            let (mut used, mut parts) = (0, 0);
-            let long = size_of_val(&room[..]) as u32;
-            if EvtRender(0, one, EvtRenderEventXml, long, room.as_mut_ptr().cast(), &mut used, &mut parts) != 0 {
-                out = note(&read(&room), device);
-            }
-            EvtClose(one);
-        }
-        EvtClose(all);
-        out
-    }
+    let mut out = None;
+    notes(WHAT, |xml| {
+        out = note(xml, device);
+        out.is_none()
+    });
+    out
 }
 
 fn note(xml: &str, device: &str) -> Option<(u32, String)> {

@@ -76,6 +76,44 @@ impl Control {
     }
 }
 
+/// Holds work to the speed that is allowed. A new limit counts at once, and only for what comes after it.
+pub struct Pace {
+    limit: u64,
+    since: Instant,
+    from: u64,
+}
+
+impl Pace {
+    pub fn new(control: &Control, from: u64) -> Pace {
+        Pace { limit: control.limit.load(Ordering::Relaxed), since: Instant::now(), from }
+    }
+
+    /// How much is written at once: with a limit less than a whole block, so that it flows and does not come in gushes.
+    fn step(&self) -> usize {
+        const LEAST: usize = 256 << 10;
+        if self.limit == 0 { BLOCK } else { (self.limit as usize / 4 / LEAST * LEAST).clamp(LEAST, BLOCK) }
+    }
+
+    /// Waits as long as the work is ahead of its time.
+    pub fn hold(&mut self, control: &Control, at: u64) {
+        while !control.stopped() {
+            let limit = control.limit.load(Ordering::Relaxed);
+            if limit != self.limit {
+                *self = Pace { limit, since: Instant::now(), from: at };
+            }
+            if limit == 0 {
+                return;
+            }
+            let due = Duration::from_secs_f64((at - self.from) as f64 / limit as f64);
+            let left = due.saturating_sub(self.since.elapsed());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(50)));
+        }
+    }
+}
+
 /// How these two disks are used best.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flow {
@@ -240,7 +278,7 @@ fn write_all(
     safe: &mut dyn FnMut(u64, &[(u64, Sum)]) -> Result<(), String>,
 ) -> Result<(), Trouble> {
     let target = |e| Trouble::Io(Side::Target, e);
-    let (began, mut last_point) = (Instant::now(), Instant::now());
+    let (mut pace, mut last_point) = (Pace::new(control, task.from), Instant::now());
     let (mut at, mut point) = (task.from, task.from);
     let mut sums: Vec<(u64, Sum)> = Vec::new();
     let mut waiting: VecDeque<Block> = VecDeque::new();
@@ -265,9 +303,19 @@ fn write_all(
             }
             let data = block.data();
             let even = if flow.to == Way::Direct { data.len() / STEP * STEP } else { data.len() };
-            let written = breaks::fails("drive")
-                .and_then(|()| write_at(task.part, &data[..even], block.at))
-                .and_then(|()| write_at(task.tail, &data[even..], block.at + even as u64));
+            let mut put = 0;
+            let written = breaks::fails("drive").and_then(|()| {
+                while put < even {
+                    let step = pace.step().min(even - put);
+                    write_at(task.part, &data[put..put + step], block.at + put as u64)?;
+                    put += step;
+                    if put < even {
+                        seen(block.at + put as u64);
+                        pace.hold(control, block.at + put as u64);
+                    }
+                }
+                write_at(task.tail, &data[even..], block.at + even as u64)
+            });
             if let Err(e) = written {
                 trouble = Some(target(e));
                 break 'all;
@@ -294,11 +342,7 @@ fn write_all(
             if !flow.turns {
                 used.drain(..).for_each(|b| drop(give.send(b)));
             }
-            let limit = control.limit.load(Ordering::Relaxed);
-            if limit > 0 {
-                let due = Duration::from_secs_f64((at - task.from) as f64 / limit as f64);
-                control.sleep(due.saturating_sub(began.elapsed()).min(Duration::from_secs(5)));
-            }
+            pace.hold(control, at);
         }
         used.drain(..).for_each(|b| drop(give.send(b)));
     }

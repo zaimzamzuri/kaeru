@@ -126,6 +126,45 @@ fn a_copy_goes_on_after_the_service_was_killed() {
 
 #[cfg(windows)]
 #[test]
+fn a_copy_with_a_name_and_a_rule_for_a_drive() {
+    let place = Place::new();
+    std::fs::write(place.at("from/a.txt"), "one").unwrap();
+    let text = |words: &[&str]| {
+        let out = place.kaeru(words);
+        let all = [out.stdout, out.stderr].concat();
+        (out.status.code().unwrap(), String::from_utf8_lossy(&all).trim().to_string())
+    };
+    assert_eq!(place.kaeru(&["copy", "from/a.txt", "to", "--save", "Letters"]).status.code(), Some(0));
+    assert!(text(&["saved"]).1.contains("Letters: copy"), "{:?}", text(&["saved"]));
+    std::fs::write(place.at("from/a.txt"), "another").unwrap();
+    // Four: something waits for an answer.
+    assert_eq!(place.kaeru(&["saved", "start", "letters"]).status.code(), Some(4));
+    assert_eq!(
+        std::fs::read_to_string(place.at("to/a.txt")).unwrap(),
+        "one",
+        "it is there already, and nobody said what to do"
+    );
+    assert_eq!(text(&["saved", "start", "Films"]), (1, "Nothing is saved as \"Films\".".into()));
+    let saved = place.lines(&["saved", "--json"]);
+    assert_eq!((saved.len(), &saved[0]["away"]), (1, &serde_json::json!([])));
+    assert_eq!(text(&["saved", "remove", &saved[0]["id"].to_string()]).0, 0);
+    assert!(text(&["saved"]).1.starts_with("None yet"));
+    // The rule is only noted in the folder of this test.
+    let drive = place.dir.path().display().to_string()[..2].to_string();
+    assert_eq!(text(&["rule", &drive]), (0, format!("{drive} no rule")));
+    let said = text(&["rule", &drive, "--limit", "40", "--verify"]);
+    assert_eq!(said, (0, format!("{drive} at most 40 MB a second, everything is read again")));
+    assert!(text(&["rule", &drive, "--none"]).1.ends_with("no rule"));
+    assert_eq!(text(&["rule"]).0, 2);
+    // How the disks are: every one of them says something, and nothing is asked of them that needs an administrator.
+    let all = place.lines(&["drives", "--json"]);
+    let disks = all[0]["disks"].as_array().unwrap();
+    assert!(!disks.is_empty() && disks.iter().all(|d| d["health"].is_string()), "{disks:?}");
+    place.kaeru(&["quit"]);
+}
+
+#[cfg(windows)]
+#[test]
 fn who_uses_a_file() {
     let place = Place::new();
     std::fs::write(place.at("from/a.txt"), "a").unwrap();

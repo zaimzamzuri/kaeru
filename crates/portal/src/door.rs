@@ -33,6 +33,9 @@ use tokio_rustls::TlsAcceptor;
 const MOST: usize = 128;
 const EACH: usize = 32;
 const GREET: Duration = Duration::from_secs(10);
+/// How long, and for how many bytes, somebody is heard out whose question has its answer already.
+const LINGER: Duration = Duration::from_secs(3);
+const MOST_REST: usize = 16 << 20;
 /// A question has to be there after this time, and whoever has none for so long is let go.
 const ASK: Duration = Duration::from_secs(30);
 /// Somebody who takes nothing of an answer for so long, such as a film that was paused, has to ask again.
@@ -184,7 +187,25 @@ async fn greet(hub: Arc<Inner>, tcp: TcpStream, tls: TlsAcceptor) -> io::Result<
     });
     let mut http = hyper::server::conn::http1::Builder::new();
     http.timer(TokioTimer::new()).header_read_timeout(ASK).max_buf_size(64 << 10);
-    http.serve_connection(TokioIo::new(tls), service).await.map_err(io::Error::other)
+    let end = http.serve_connection(TokioIo::new(tls), service).without_shutdown().await.map_err(io::Error::other)?;
+    let _ = timeout(LINGER, let_go(end.io.into_inner())).await;
+    Ok(())
+}
+
+/// Says goodbye and hears the other one out. Whoever was refused may still be sending, and a line that is closed over unread
+/// bytes takes the answer with it: a phone would see "no connection" instead of why.
+async fn let_go(mut line: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin) -> io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    line.shutdown().await?;
+    let mut rest = [0; 16 << 10];
+    let mut left = MOST_REST;
+    while left > 0 {
+        match line.read(&mut rest).await? {
+            0 => break,
+            n => left = left.saturating_sub(n),
+        }
+    }
+    Ok(())
 }
 
 /// Somebody typed the address without `https`. They get nothing but the right address.

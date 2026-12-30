@@ -280,3 +280,17 @@ pub fn noise(seed: u64, size: usize) -> Vec<u8> {
     of.finalize_xof().fill(&mut out);
     out
 }
+
+/// A thread may hold the notes for a moment longer than its computer. What is not gone after that would stay for ever.
+impl Drop for Pc {
+    fn drop(&mut self) {
+        self.hub = None;
+        let began = Instant::now();
+        while std::fs::remove_dir_all(&self.dir).is_err()
+            && self.dir.exists()
+            && began.elapsed() < Duration::from_secs(3)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}

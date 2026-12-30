@@ -120,6 +120,14 @@ For tests `KAERU_LISTEN=127.0.0.1:0` keeps the page on this computer too.
 
 `engine/twins.rs` asks as little as it can: the same size, then no two names of one and the same file, then three samples of 64 KB, and only what is still alike is read as a whole for its BLAKE3 sum.
 
+## Saved copies, rules and disks
+
+`engine/saved.rs` keeps a copy with its name in the settings, and for every path the number that Windows gave the drive. So it finds the drive again when its letter has changed.
+
+A `Rule` belongs to a drive and not to a copy. `Engine::pace` takes the lowest limit of the job and of all its drives, and a copy that runs hears of a change at once (`Pace` in `copy.rs`). With a limit less is written at once, so that it flows.
+
+`platform::disks` asks each disk what it says of itself, and Windows' log for errors with it. It opens a disk without any right to read or write it, and needs no administrator. [Decision 16](decisions/0016-how-a-disk-is.md) says when a disk counts as healthy.
+
 ## Hidden folders
 
 `engine/hide.rs` keeps a list with the drive, the path and the number that Windows gave the folder. It changes a folder only if all three fit. If another folder has the name now, it asks. `platform::Moments` says when the screen is locked, Windows ends or nobody is there, and runs only while somebody wants to know.

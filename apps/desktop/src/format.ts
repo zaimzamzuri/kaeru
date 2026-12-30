@@ -1,4 +1,4 @@
-import type { Vault, Backup, Check, Device, Drive, Ejected, Far, FarWork, HiddenFolder, Holder, Job, Parcel, Share, State, Who } from "./types";
+import type { Vault, Backup, Check, Device, Disk, Drive, Ejected, Far, FarWork, HiddenFolder, Holder, Job, Parcel, Rule, Share, State, Who } from "./types";
 
 /** As Windows counts: 1 KB is 1,024 bytes. The same as `size` in the engine. */
 export function size(bytes: number): string {
@@ -302,3 +302,21 @@ export function vaultSays(v: Vault): { mood: "happy" | "asks" | "awake" | "aslee
   if (v.waiting.length > 0) return { mood: "asks", title: "Locked", about: `${v.waiting.length === 1 ? `A changed copy of ${inner(v.waiting[0])} goes` : `Changed copies of ${v.waiting.length} files go`} into it when you open it` };
   return { mood: "asleep", title: "Locked", about: v.path };
 }
+
+/** What a disk says about itself, in a few words. */
+export function diskSays(d: Disk): { title: string; facts: string[]; why: string[] } {
+  const title = { healthy: "Healthy", warning: "Look after it", failing: "Copy everything off it now", unknown: "It does not say how it is" }[d.health];
+  const facts = [
+    d.celsius !== null && `${d.celsius} °C`,
+    d.written !== null && `${size(d.written)} written`,
+    d.hours !== null && `on for ${d.hours.toLocaleString()} hours`,
+    d.sudden !== null && d.sudden > 0 && `lost its power ${d.sudden.toLocaleString()} times`,
+  ].filter((f) => f !== false);
+  const e = d.errors;
+  const noted = e ? [`Windows noted ${e.count === 1 ? "an error" : `${e.count.toLocaleString()} errors`} in the last 30 days. ${when(e.last)}: ${e.what}.`] : [];
+  return { title, facts, why: [...d.why, ...noted] };
+}
+export const diskKind = (d: Disk) => [d.spins === null ? "" : d.spins ? "hard disk" : "SSD", d.bus, size(d.size)].filter(Boolean).join(", ");
+
+/** The rules of a drive. Empty: there are none. */
+export const ruleSays = (r?: Rule) => (r ? [r.limit > 0 && `at most ${r.limit} MB a second`, r.alone && "one thing at a time", r.verify && "everything is read again"].filter(Boolean).join(", ") : "");

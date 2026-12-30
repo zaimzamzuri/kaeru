@@ -1,12 +1,12 @@
-import { ChevronRight, ClipboardPaste, Eraser, Pause, Play, Plus, RotateCcw, X } from "lucide-react";
+import { ArrowRight, ChevronRight, ClipboardPaste, Eraser, Pause, Play, Plus, RotateCcw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Try } from "./App";
-import { ask, clipboard } from "./bridge";
+import { ask, clipboard, hear } from "./bridge";
 import { files, isAtWork, isOver, leaf, names, needsYou, part, percent, size, stateText, time, when } from "./format";
 import { Frog } from "./Frog";
 import type { Wish } from "./NewCopy";
 import { Line, Pond } from "./Pond";
-import type { Job } from "./types";
+import type { Job, Saved } from "./types";
 
 /** The buttons that make sense for a job as it is now. */
 export function Actions({ job, attempt, all = false }: { job: Job; attempt: Try; all?: boolean }) {
@@ -61,6 +61,7 @@ export function Big({ job, attempt, open }: { job: Job; attempt: Try; open?: () 
           {isAtWork(job.state) && <div><dt>Speed</dt><dd>{job.speed > 0 ? `${size(job.speed)}/s` : "–"}</dd></div>}
           {isAtWork(job.state) && <div><dt>Time left</dt><dd>{job.left !== null ? time(job.left) : "–"}</dd></div>}
           {!isAtWork(job.state) && job.active >= 1000 && job.tally.done.bytes >= 2 ** 20 && <div><dt>Average</dt><dd>{size(job.average)}/s</dd></div>}
+          {isAtWork(job.state) && job.pace > 0 && <div><dt>At most</dt><dd>{job.pace.toLocaleString()} MB/s</dd></div>}
           {job.kept > 0 && <div><dt>Kept after a stop</dt><dd>{size(job.kept)}</dd></div>}
         </dl>
         <Line line={job.line} />
@@ -91,6 +92,38 @@ function Row({ job, attempt, open }: { job: Job; attempt: Try; open: () => void 
       </button>
       {job.state === "waiting_answer" ? <div className="actions"><button className="main" onClick={open}>Answer</button></div> : <Actions job={job} attempt={attempt} />}
     </li>
+  );
+}
+
+/** Copies that have a name. One click starts them. */
+function SavedOnes({ attempt, change }: { attempt: Try; change: (w: Wish) => void }) {
+  const [all, setAll] = useState<Saved[]>([]);
+  useEffect(() => {
+    let leave = () => {};
+    let gone = false;
+    const load = () => void ask<Saved[]>("saved").then((s) => gone || setAll(s), () => {});
+    load();
+    void hear((e) => (e.event === "saved" || (e.event === "link" && e.up)) && load()).then((stop) => (gone ? stop() : void (leave = stop)));
+    // Somebody comes back after a drive was plugged in.
+    window.addEventListener("focus", load);
+    return () => { gone = true; leave(); window.removeEventListener("focus", load); };
+  }, []);
+  if (all.length === 0) return null;
+  return (
+    <section>
+      <h3>Saved<span>{all.length}</span></h3>
+      <ul className="saved">
+        {all.map((s) => (
+          <li key={s.id} className="card">
+            <button className="plain" title="Change it" onClick={() => change({ sources: s.sources, target: s.target, work: s.work, saved: s })}>
+              <b>{s.name}</b>
+              {s.away.length > 0 ? <small className="bad">Connect {s.away.join(" and ")} first</small> : <small>{names(s.sources.map(leaf))}<ArrowRight size={13} />{leaf(s.target)}</small>}
+            </button>
+            <button className="main" disabled={s.away.length > 0} onClick={() => attempt(() => ask("saved_start", { id: s.id }))}>{s.work === "move" ? "Move" : "Copy"}</button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -126,6 +159,7 @@ export function Transfers({ jobs, attempt, open, start }: { jobs: Job[]; attempt
           <p>Large ones too: a copy goes on where it was, after a crash, a restart or an unplugged drive.</p>
         </button>
       )}
+      <SavedOnes attempt={attempt} change={start} />
       {working.map((j) => <Big key={j.id} job={j} attempt={attempt} open={() => open(j.id)} />)}
       {list("Waiting", waiting)}
       {list("Finished", over, <button className="quiet" onClick={() => attempt(() => ask("forget_finished"))}><Eraser size={15} />Clear</button>)}

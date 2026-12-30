@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, sealed backups somewhere else, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, a vault with a real lock, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, sealed backups somewhere else, the same folder on several computers, sending files and the clipboard between them, your folders on your phone, a vault with a real lock, checking files and folders, finding duplicates, seeing who uses a file, how healthy your disks are, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -17,7 +17,9 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Opens your folders on your phone.** The phone needs no app: its browser opens a page of this computer, only in your own network and sealed. Point its camera at a picture once. You choose the folders and what may be done in each: look and fetch, also bring files, or change everything. Photos, films and music play right there, several files come as one archive, and a file on its way goes on after a break. Backups can be opened too, date by date, only to look and fetch. It is off until you turn it on.
 - **Locks what is private.** A vault is a folder in which everything is sealed with your password, every name too. Look at pictures, films, PDF files and texts right in the window, without anything readable on the disk. Other programs get a copy that goes back in when you save, and away when you lock. It locks by itself when nobody uses it or the screen is locked, and waits if a program still has something open. It has the format of Cryptomator, so its free apps open it on phones too.
 - **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
-- **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
+- **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD. A drive can have rules of its own that hold for every copy and backup: how fast at most, one thing at a time, read everything again.
+- **Remembers a copy.** Give it a name, and one click starts it again, whatever letters its drives have today. If one of them is not connected, it says which.
+- **Says how your disks are.** Healthy, or something to look after, or copy everything off it now, with the reason: what the disk says itself, how worn and how warm it is, and which errors Windows noted in the last 30 days. A disk that says nothing is shown as unknown, and not as healthy.
 - **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
 - **Finds what is there twice.** Files with the same content in any folders and drives, compared byte for byte by their BLAKE3 sums, the largest first, with the room they take. It only shows them and deletes nothing.
 - **Says who is in the way.** Which programs use a file, a folder or a whole drive, and one click to close them. A program without a window is only ended after a second click.
@@ -40,6 +42,10 @@ kaeru list
 kaeru pause 3
 kaeru hash model.gguf --sum 8ec1b926…
 kaeru compare D:\models F:\backup\models --content
+kaeru copy D:\photos F:\ --save "Photos to F"
+kaeru saved start "Photos to F"
+kaeru drives
+kaeru rule F: --limit 60 --verify
 kaeru duplicates D:\photos F:\ --from 10
 kaeru who F:\backup
 kaeru eject F: --pause

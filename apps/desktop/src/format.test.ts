@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { asCode, backupSays, day, drive, ejectSays, every, farPart, farSays, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, smallDay, time, vaultSays, verdict, whoSays, inner, looks } from "./format";
-import type { Vault, Backup, Check, Far, FarWork, HiddenFolder, Holder, Job, Share, Who } from "./types";
+import { asCode, backupSays, day, diskKind, diskSays, drive, ruleSays, ejectSays, every, farPart, farSays, helps, hiddenSays, keyName, lasts, leaf, names, part, percent, sharePart, shareSays, size, smallDay, time, vaultSays, verdict, whoSays, inner, looks } from "./format";
+import type { Vault, Backup, Check, Disk, Far, FarWork, HiddenFolder, Holder, Job, Share, Who } from "./types";
 
 test("numbers as Windows and people write them", () => {
   expect([0, 999, 1024, 3 * 2 ** 29, 150 * 2 ** 30].map(size)).toEqual(["0 B", "999 B", "1.0 KB", "1.5 GB", "150 GB"]);
@@ -121,4 +121,21 @@ test("a vault says how it is", () => {
   const work = { what: "add" as const, name: "", files: 1, all_files: 2, all: 2048, done: 1024, speed: 1024, left: 1000, began: 0, stopping: false };
   expect(says({ state: "open", work })).toEqual(["awake", "Puts files in", "1.0 KB of 2.0 KB, 1.0 KB/s, 1 s left"]);
   expect([looks("a.JPG"), looks("b.mkv"), looks("c.docx"), looks("d.html"), inner("a/b/c"), inner("c")]).toEqual(["picture", "film", null, "text", "c", "c"]);
+});
+
+test("a disk that says nothing is not called healthy", () => {
+  const d: Disk = { number: 0, name: "Green 500", bus: "SATA", size: 500 * 2 ** 30, spins: true, health: "unknown", why: [], celsius: null, used: null, hours: null, written: null, sudden: null, errors: null };
+  expect(diskSays(d)).toEqual({ title: "It does not say how it is", facts: [], why: [] });
+  expect(diskKind(d)).toBe("hard disk, SATA, 500 GB");
+  expect(diskKind({ ...d, spins: null, bus: "USB" })).toBe("USB, 500 GB");
+  const good = diskSays({ ...d, health: "healthy", celsius: 0, written: 2 ** 40, hours: 1, sudden: 0 });
+  expect([good.title, good.facts.slice(0, 2), good.facts.length]).toEqual(["Healthy", ["0 °C", "1.0 TB written"], 3]);
+  const bad = diskSays({ ...d, health: "failing", why: ["It says itself that it will fail."], errors: { count: 1, last: Date.now(), what: "a block could not be read" } });
+  expect([bad.title, bad.why.length, bad.why[1]]).toEqual(["Copy everything off it now", 2, expect.stringMatching(/^Windows noted an error in the last 30 days\. .*: a block could not be read\.$/)]);
+});
+
+test("the rules of a drive in words", () => {
+  expect(ruleSays()).toBe("");
+  expect(ruleSays({ limit: 0, alone: false, verify: false })).toBe("");
+  expect(ruleSays({ limit: 40, alone: true, verify: true })).toBe("at most 40 MB a second, one thing at a time, everything is read again");
 });

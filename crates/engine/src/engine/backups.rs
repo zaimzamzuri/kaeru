@@ -823,9 +823,11 @@ impl Engine {
 
     fn estimate_new(&self, args: &Value) -> Result<crate::estimate::View, String> {
         let id: Option<i64> = given(args, "id")?;
+        let mut own = 0;
         let mut asked: Asked = match id {
             Some(id) => {
                 let b = self.store.backup(id)?;
+                own = b.wishes.limit;
                 let folder = b.folder.now().ok_or_else(|| format!("{} is not connected.", b.folder.drive()))?;
                 Asked {
                     sources: b.roots.iter().map(|r| r.from.now().unwrap_or_else(|| r.from.shown())).collect(),
@@ -839,7 +841,10 @@ impl Engine {
             None => serde_json::from_value(args.clone()).map_err(|e| e.to_string())?,
         };
         asked.leave_out.push(self.data.to_string_lossy().into_owned());
-        let estimate = Arc::new(Estimate::new(self.next_check.fetch_add(1, Ordering::Relaxed), asked)?);
+        let places: Vec<Place> =
+            asked.sources.iter().chain([&asked.target]).filter_map(|p| Place::of(p).ok()).collect();
+        let limit = self.slowest(places.iter().map(|p| &p.volume), own);
+        let estimate = Arc::new(Estimate::new(self.next_check.fetch_add(1, Ordering::Relaxed), asked, limit)?);
         let (me, one) = (self.me.upgrade().ok_or("Kaeru ends.")?, estimate.clone());
         let work = move || {
             one.run();

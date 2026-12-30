@@ -9,6 +9,10 @@
 - **Not every program that uses something can be found.** Programs of an administrator, services and parts of Windows show with their files, but not with a folder they only stand in. Drivers never show.
 - **Kaeru ends no part of Windows, no service and no program of an administrator,** and never closes a single file inside another program.
 - **Removing a drive** was tried up to the moment at which Windows is asked, and not with a real drive.
+- **How healthy a disk is, only the disk can say.** An SSD with NVMe says much. A SATA disk says no more than whether it expects to fail, because everything else needs an administrator. Most USB drives say nothing and are shown as unknown. And a disk can die without having said a word: only a backup helps against that.
+- **Kaeru tests and repairs no disk.** It asks, and reads what Windows noted.
+- **A speed limit holds for writing,** not for reading a copy again afterwards.
+- **A saved copy starts when you click it,** not by itself at a time. For that there are backups.
 - **Backups come by themselves only while Kaeru runs.** Turn on *Start with Windows* for that. A backup that was due while the computer was off comes as soon as it can.
 - **A backup sees that a file has changed by its size and its time.** A program that changes a file and puts its old time back, as VeraCrypt can do with its containers, is not noticed.
 - **Files that another program holds open** are not in a backup in their newest state, for example Outlook's while it runs. The last version that could be read stays, and Kaeru names them.

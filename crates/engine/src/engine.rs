@@ -1,6 +1,7 @@
 //! All jobs together: which of them runs now, what others can ask for, and what they hear about.
 
 mod backups;
+mod saved;
 
 pub use backups::BackupView;
 
@@ -53,6 +54,8 @@ pub enum Happened {
     Clips,
     /// The list of hidden folders, or one of them, has changed.
     Hidden,
+    /// The copies that have a name are other ones than before.
+    Saved,
     Backup {
         backup: Box<BackupView>,
     },
@@ -74,6 +77,18 @@ pub enum Happened {
     End,
 }
 
+/// What holds for everything that Kaeru does with one drive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Rule {
+    /// Megabytes in a second. Zero: as fast as it goes.
+    pub limit: u32,
+    /// Never two things at a time.
+    pub alone: bool,
+    /// Read again everything that was written to it.
+    pub verify: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -87,6 +102,8 @@ pub struct Settings {
     pub clipboard: clips::Wishes,
     /// When hidden folders are hidden again.
     pub hide: hide::Wishes,
+    /// By the number of the drive, not by its letter.
+    pub drives: BTreeMap<String, Rule>,
 }
 
 impl Default for Settings {
@@ -98,6 +115,7 @@ impl Default for Settings {
             notify: true,
             clipboard: Default::default(),
             hide: Default::default(),
+            drives: BTreeMap::new(),
         }
     }
 }
@@ -114,6 +132,8 @@ pub struct View {
     pub target: PathBuf,
     pub target_drive: String,
     pub options: Options,
+    /// How fast it may be, in megabytes a second, with the rules of its drives. Zero: as fast as it goes.
+    pub pace: u32,
     pub created: i64,
     pub started: Option<i64>,
     pub finished: Option<i64>,
@@ -191,11 +211,20 @@ fn value(v: impl Serialize) -> Answer {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
-fn claims<'a>(volumes: impl Iterator<Item = &'a platform::Volume>) -> Vec<(String, bool)> {
+/// The drives that a job reads from and writes to.
+fn volumes(job: &Job) -> impl Iterator<Item = &platform::Volume> {
+    job.roots.iter().map(|r| &r.from.volume).chain([&job.target.volume])
+}
+
+fn claims<'a>(
+    volumes: impl Iterator<Item = &'a platform::Volume>,
+    rules: &BTreeMap<String, Rule>,
+) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();
     for volume in volumes {
         // A disk that does not say what it is counts as one with a moving head.
-        let slow = volume.spins != Some(false) && volume.kind != Kind::Network;
+        let slow = volume.spins != Some(false) && volume.kind != Kind::Network
+            || rules.get(&volume.id).is_some_and(|r| r.alone);
         let disks: Vec<String> = if volume.disks.is_empty() {
             vec![volume.id.clone()]
         } else {
@@ -341,6 +370,7 @@ impl Engine {
 
     fn view_of(&self, job: Job) -> Result<View, String> {
         let running = self.running.lock().unwrap().get(&job.id).cloned();
+        let (allowed, again) = (self.pace(&job), self.reads_again(&job));
         let (tally, now, speed, active, line, kept) = match &running {
             Some(r) => {
                 let speed = r.speed.lock().unwrap();
@@ -358,7 +388,7 @@ impl Engine {
         let did = tally.done.bytes + copying.max(checking);
         let average = if active > 0 { (did as f64 / active as f64 * 1000.0) as u64 } else { 0 };
         let pace = if speed > 0 { speed } else { average };
-        let twice = job.options.verify || matches!(job.work, Work::Backup | Work::Restore);
+        let twice = again || matches!(job.work, Work::Backup | Work::Restore);
         let left = if running.is_none() || !job.scanned {
             None
         } else if twice {
@@ -380,6 +410,7 @@ impl Engine {
             target: job.target.now().unwrap_or_else(|| job.target.shown()),
             target_drive: job.target.drive(),
             options: job.options,
+            pace: allowed,
             created: job.created,
             started: job.started,
             finished: job.finished,
@@ -463,6 +494,7 @@ impl Engine {
             "who_close" => value(self.let_go_of(args, platform::ask_to_close)?),
             "who_end" => value(self.let_go_of(args, platform::end)?),
             "drives" => value(self.drives()?),
+            "disks" => value(platform::disks()),
             "clips" => {
                 let search: Option<String> = given(args, "search")?;
                 let from: Option<usize> = given(args, "from")?;
@@ -521,6 +553,7 @@ impl Engine {
             "events" => value(self.store.events(id()?)?),
             "settings" => value(self.settings()),
             "set" => self.set(args),
+            other if other.starts_with("saved") => self.saved_call(other, args),
             other => self.backup_call(other, args),
         }
     }
@@ -540,10 +573,12 @@ impl Engine {
         new.memory = new.memory.clamp(16, 1024);
         new.clipboard = new.clipboard.sane();
         new.hide.idle = new.hide.idle.min(1440);
+        new.drives.retain(|_, rule| *rule != Rule::default());
         self.clips.follow(&new.clipboard)?;
         self.hidden.follow(&new.hide);
         self.store.set_setting("settings", &serde_json::to_string(&new).map_err(|e| e.to_string())?)?;
         *self.settings.lock().unwrap() = new.clone();
+        self.follow_rules();
         self.tell(&Happened::Settings { settings: new.clone() });
         value(new)
     }
@@ -564,7 +599,7 @@ impl Engine {
 
     fn check_new(&self, question: Question) -> Result<check::View, String> {
         let check = Arc::new(Check::new(self.next_check.fetch_add(1, Ordering::Relaxed), question)?);
-        let claims = claims(check.volumes());
+        let claims = self.claims(check.volumes());
         let one = Arc::new(Checking { check: check.clone(), claims, thread: Mutex::default() });
         self.checks.lock().unwrap().insert(check.id, one);
         self.tell_check(&check);
@@ -965,7 +1000,7 @@ impl Engine {
         job.options.limit = limit;
         self.store.set_options(id, &job.options)?;
         if let Some(r) = self.running(id) {
-            r.live.control.limit.store(u64::from(limit) << 20, Ordering::Relaxed);
+            r.live.control.limit.store(u64::from(self.pace(&job)) << 20, Ordering::Relaxed);
         }
         self.tell_job(id);
         Ok(Value::Null)
@@ -997,6 +1032,39 @@ impl Engine {
         value(self.store.in_state(id, state, from.unwrap_or(0), 200)?.into_iter().map(show).collect::<Vec<_>>())
     }
 
+    // What the user wants for single drives
+
+    fn claims<'a>(&self, volumes: impl Iterator<Item = &'a platform::Volume>) -> Vec<(String, bool)> {
+        claims(volumes, &self.settings.lock().unwrap().drives)
+    }
+
+    /// The slowest of what the job and its drives allow.
+    fn pace(&self, job: &Job) -> u32 {
+        self.slowest(volumes(job), job.options.limit)
+    }
+
+    fn slowest<'a>(&self, volumes: impl Iterator<Item = &'a platform::Volume>, own: u32) -> u32 {
+        let settings = self.settings.lock().unwrap();
+        let rules = volumes.filter_map(|v| settings.drives.get(&v.id)).map(|r| r.limit);
+        rules.chain([own]).filter(|l| *l > 0).min().unwrap_or(0)
+    }
+
+    fn reads_again(&self, job: &Job) -> bool {
+        let there = &job.target.volume.id;
+        job.options.verify || self.settings.lock().unwrap().drives.get(there).is_some_and(|r| r.verify)
+    }
+
+    /// What runs already hears of a new speed. Everything else holds from the next job on.
+    fn follow_rules(&self) {
+        let running: Vec<(i64, Arc<Running>)> =
+            self.running.lock().unwrap().iter().map(|(id, r)| (*id, r.clone())).collect();
+        for (id, r) in running {
+            if let Ok(job) = self.store.job(id) {
+                r.live.control.limit.store(u64::from(self.pace(&job)) << 20, Ordering::Relaxed);
+            }
+        }
+    }
+
     // What runs
 
     /// Starts everything that can run now.
@@ -1005,7 +1073,7 @@ impl Engine {
             if self.ending.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let wanted = claims(job.roots.iter().map(|r| &r.from.volume).chain([&job.target.volume]));
+            let wanted = self.claims(volumes(&job));
             if self.running(job.id).is_some() || !self.has_room_for(&wanted) {
                 continue;
             }
@@ -1014,10 +1082,11 @@ impl Engine {
         self.start_checks()
     }
 
-    fn launch(&self, job: Job, claims: Vec<(String, bool)>) -> Result<(), String> {
+    fn launch(&self, mut job: Job, claims: Vec<(String, bool)>) -> Result<(), String> {
         let id = job.id;
+        job.options.verify = self.reads_again(&job);
         let tally = self.store.tally(id)?;
-        let live = Arc::new(Live::new(tally, job.kept, job.options.limit));
+        let live = Arc::new(Live::new(tally, job.kept, self.pace(&job)));
         let speed = Mutex::new(Speed::new(job.active, job.history.clone()));
         let running = Arc::new(Running { live: live.clone(), speed, claims, thread: Mutex::default() });
         self.running.lock().unwrap().insert(id, running.clone());

@@ -10,7 +10,7 @@ export type Options = { if_exists: IfExists; verify: boolean; limit: number; onl
 export type Now = { name: string; size: number; at: number; phase: "looking" | "copying" | "checking" | "arranging" };
 export type Job = {
   id: number; work: Work; state: State; reason: string; names: string[]; sources: string[]; target: string; target_drive: string;
-  options: Options; created: number; started: number | null; finished: number | null; scanned: boolean; tally: Tally; settled: number;
+  options: Options; pace: number; created: number; started: number | null; finished: number | null; scanned: boolean; tally: Tally; settled: number;
   now: Now | null; speed: number; average: number; left: number | null; active: number; kept: number; line: number[];
   backup: number | null; date: string;
 };
@@ -31,7 +31,16 @@ export type ClipWishes = {
 /** When hidden folders are hidden again. `idle` is in minutes, 0 means never. */
 export type HideWishes = { start: boolean; lock: boolean; ends: boolean; idle: number };
 export type HiddenFolder = { id: number; path: string; drive: string; is: "hidden" | "shown" | "away" | "gone" | "another" };
-export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean; clipboard: ClipWishes; hide: HideWishes };
+export type Settings = { theme: "system" | "light" | "dark"; options: Options; memory: number; notify: boolean; clipboard: ClipWishes; hide: HideWishes; drives: Record<string, Rule> };
+/** What holds for everything that goes to one drive or comes from it. */
+export type Rule = { limit: number; alone: boolean; verify: boolean };
+/** A copy that has a name. `away`: drives that are not connected. */
+export type Saved = { id: number; name: string; work: "copy" | "move"; sources: string[]; target: string; target_drive: string; options: Options; away: string[] };
+/** How a disk is. Unknown is not healthy: nobody says. */
+export type Disk = {
+  number: number; name: string; bus: string; size: number; spins: boolean | null; health: "unknown" | "healthy" | "warning" | "failing"; why: string[];
+  celsius: number | null; used: number | null; hours: number | null; written: number | null; sudden: number | null; errors: { count: number; last: number; what: string } | null;
+};
 export type System = { autostart: boolean; menu: boolean; version: string; data: string; keys_wrong: string | null; folders: string[] };
 /** How many of the newest dates of each kind stay. Null: all of them. */
 export type Keep = { latest: number; hours: number | null; days: number | null; weeks: number | null; months: number | null };
@@ -150,7 +159,7 @@ export type VaultNode = { name: string; path: string; kind: "file" | "folder" | 
 export type VaultList = { path: string; all: number; size?: number; nodes: VaultNode[]; cut: boolean; strange: number };
 export type Drive = {
   id: string; root: string; label: string; format: string; kind: string; spins: boolean | null; usb: boolean; size: number; free: number;
-  device: { id: string; name: string } | null; jobs: number[];
+  disks: number[]; device: { id: string; name: string } | null; jobs: number[];
 };
 export type Ejected =
   | { state: "gone" | "still_there" } | { state: "busy"; jobs: string[] } | { state: "kept"; why: string; by: { pid: number; name: string } | null };
@@ -160,6 +169,6 @@ export type Happened =
   | { event: "backup"; backup: Backup } | { event: "backup_gone"; id: number } | { event: "estimate"; estimate: Estimate }
   | { event: "offsite"; backup?: Far; gone?: number } | { event: "vault"; vault?: Vault; gone?: string }
   | { event: "sync"; sync: Sync } | { event: "page"; page: Phone }
-  | { event: "clips" } | { event: "hidden" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
+  | { event: "clips" } | { event: "hidden" } | { event: "saved" } | { event: "afresh" } | { event: "show"; page: string | null } | { event: "end" }
   // From the window's own program.
   | { event: "keys"; wrong: string | null } | { event: "quick" } | { event: "link"; up: boolean; why?: string } | { event: "over"; on: boolean } | { event: "drop"; paths: string[] };

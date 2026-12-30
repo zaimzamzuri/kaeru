@@ -19,6 +19,10 @@ pub const HELP: &str = r"Kaeru copies large files so that a copy goes on after a
   kaeru pause | resume | cancel | retry | again | first | forget JOB
   kaeru limit JOB MB             at most this many megabytes a second, 0 for no limit
   kaeru answer JOB skip | replace | newer | both
+
+  kaeru saved                    copies that have a name. --save NAME on a copy or a move gives it one
+  kaeru saved start NAME         starts it again, whatever letters its drives have today
+  kaeru saved remove NAME        forgets it. The files stay
                                  what to do with names that are there already
   kaeru backup                   all backups. kaeru backup help shows how to make them and how to restore
   kaeru offsite                  sealed backups far away: another disk, a server or S3 storage. kaeru offsite help
@@ -37,7 +41,10 @@ pub const HELP: &str = r"Kaeru copies large files so that a copy goes on after a
                                  It only names them
   kaeru who FILE | FOLDER | DRIVE...
                                  which programs use it, and so keep it from being moved, deleted or removed
-  kaeru drives                   all drives, and which of them can be removed
+  kaeru drives                   all drives, which of them can be removed, and how healthy their disks are
+  kaeru rule DRIVE [--limit MB] [--alone] [--verify] | --none
+                                 what holds for everything that goes to a drive or comes from it: how fast, one thing
+                                 at a time, read everything again. Without a switch it shows the rule
   kaeru eject DRIVE [--pause]    lets a drive go, so that it can be pulled out. --pause: also when Kaeru copies there
   kaeru bench FROM TO [--size GB]
                                  how fast this computer copies, with files of its own
@@ -49,6 +56,7 @@ Options of copy, move and paste:
   --limit MB    megabytes a second
   --online      also files that have to be downloaded first (OneDrive and others)
   --detach      do not wait for the end
+  --save NAME   also keep this copy under a name
 
   --json        answers for programs, one JSON value on each line
 
@@ -56,9 +64,9 @@ It ends with 0 when everything is there, the same or free, 3 when some files cou
 should be or are in use, 4 when it waits for an answer, 1 when something else went wrong, 2 when it did not understand.
 ";
 
-pub const KNOWN: [&str; 18] = [
-    "copy", "move", "paste", "list", "show", "watch", "pause", "resume", "cancel", "retry", "again", "first", "forget",
-    "limit", "answer", "drives", "eject", "backup",
+pub const KNOWN: [&str; 20] = [
+    "saved", "rule", "copy", "move", "paste", "list", "show", "watch", "pause", "resume", "cancel", "retry", "again",
+    "first", "forget", "limit", "answer", "drives", "eject", "backup",
 ];
 
 type Events = tokio::sync::mpsc::UnboundedReceiver<Value>;
@@ -123,6 +131,11 @@ pub async fn run(client: &Client, events: &mut Events, command: &str, new: Optio
     };
     if let Some(new) = new {
         client.call("listen", json!({})).await?;
+        if let Some(name) = words.value("--save") {
+            let mut saved = new.clone();
+            saved["name"] = name.into();
+            client.call("saved_set", saved).await?;
+        }
         let job = client.call("create", new).await?;
         say(&job);
         if words.has("--detach") {
@@ -170,9 +183,65 @@ pub async fn run(client: &Client, events: &mut Events, command: &str, new: Optio
         }
         "drives" => {
             let all = client.call("drives", json!({})).await?;
-            say(&all);
+            let disks = client.call("disks", json!({})).await?;
+            say(&json!({ "drives": all, "disks": disks }));
             if !json {
                 who::drives(&all);
+                who::disks(&disks, &all);
+            }
+        }
+        "rule" => {
+            let Some(drive) = words.plain.first() else { return usage("For which drive?") };
+            let all = client.call("drives", json!({})).await?;
+            let id = who::drive_of(&all, drive)?["id"].as_str().unwrap_or_default().to_string();
+            let changes = ["--limit", "--alone", "--verify", "--none"].iter().any(|s| words.has(s));
+            let settings = if changes {
+                let none = words.has("--none");
+                let rule = json!({
+                    "limit": if none { 0 } else { words.number("--limit")?.unwrap_or(0) },
+                    "alone": !none && words.has("--alone"), "verify": !none && words.has("--verify"),
+                });
+                client.call("set", json!({ "drives": { id.as_str(): rule } })).await?
+            } else {
+                client.call("settings", json!({})).await?
+            };
+            let rule = &settings["drives"][&id];
+            say(rule);
+            if !json {
+                println!("{}: {}", drive.trim_end_matches(['\\', '/', ':']), who::rule(rule));
+            }
+        }
+        "saved" => {
+            let all = client.call("saved", json!({})).await?;
+            let all = all.as_array().cloned().unwrap_or_default();
+            let Some(what) = words.plain.first() else {
+                all.iter().for_each(&say);
+                if !json {
+                    if all.is_empty() {
+                        println!("None yet. kaeru copy SOURCE... FOLDER --save NAME keeps one.");
+                    }
+                    all.iter().for_each(|s| println!("{}", who::saved(s)));
+                }
+                return Ok(0);
+            };
+            let Some(name) = words.plain.get(1) else { return usage("Which one? kaeru saved shows them.") };
+            let is = |s: &&Value| s["name"].as_str().is_some_and(|n| n.to_lowercase() == name.to_lowercase());
+            let one = all.iter().find(is).or_else(|| all.iter().find(|s| s["id"].as_u64() == name.parse().ok()));
+            let id = one.ok_or_else(|| format!("Nothing is saved as \"{name}\"."))?["id"].clone();
+            match what.as_str() {
+                "start" => {
+                    client.call("listen", json!({})).await?;
+                    let job = client.call("saved_start", json!({ "id": id })).await?;
+                    say(&job);
+                    if !words.has("--detach") {
+                        return follow(client, events, job, json).await;
+                    }
+                    if !json {
+                        println!("Job {} is on its way. kaeru watch {0} follows it.", job["id"]);
+                    }
+                }
+                "remove" => drop(client.call("saved_remove", json!({ "id": id })).await?),
+                _ => return usage("kaeru saved, kaeru saved start NAME or kaeru saved remove NAME."),
             }
         }
         "eject" => {

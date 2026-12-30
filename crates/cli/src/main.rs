@@ -52,7 +52,8 @@ struct Words {
     switches: Vec<(String, String)>,
 }
 
-const WITH_VALUE: [&str; 36] = [
+const WITH_VALUE: [&str; 37] = [
+    "--save",
     "--backup",
     "--every",
     "--from",
@@ -90,7 +91,9 @@ const WITH_VALUE: [&str; 36] = [
     "--in",
     "--screen",
 ];
-const ALONE: [&str; 15] = [
+const ALONE: [&str; 17] = [
+    "--alone",
+    "--none",
     "--verify",
     "--online",
     "--detach",

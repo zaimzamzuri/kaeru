@@ -84,6 +84,8 @@ pub struct View {
 pub struct Estimate {
     pub id: i64,
     asked: Asked,
+    /// Bytes in a second that are allowed. Zero: as fast as it goes.
+    most: u64,
     control: Control,
     view: Mutex<View>,
 }
@@ -94,7 +96,7 @@ struct File {
 }
 
 impl Estimate {
-    pub fn new(id: i64, asked: Asked) -> Result<Estimate, String> {
+    pub fn new(id: i64, asked: Asked, limit: u32) -> Result<Estimate, String> {
         if asked.sources.is_empty() || asked.target.as_os_str().is_empty() {
             return Err("Choose what to back up and where to first.".into());
         }
@@ -124,7 +126,9 @@ impl Estimate {
             each: None,
             time: None,
         };
-        Ok(Estimate { id, asked: Asked { target, ..asked }, control: Control::default(), view: Mutex::new(view) })
+        let most = u64::from(limit) << 20;
+        let asked = Asked { target, ..asked };
+        Ok(Estimate { id, asked, most, control: Control::default(), view: Mutex::new(view) })
     }
 
     pub fn view(&self) -> View {
@@ -309,6 +313,8 @@ impl Estimate {
             (0, None) => return Ok(()),
             _ => bytes as f64 / time.as_secs_f64().max(1e-6),
         };
+        // It is measured as fast as it goes, but it is not allowed to go like that.
+        let speed = if self.most > 0 { speed.min(self.most as f64) } else { speed };
         view.speed = Some(speed as u64);
         view.each = each;
         // Small files cost their bytes and a little more: a name, a time, a moment until the disk has them.

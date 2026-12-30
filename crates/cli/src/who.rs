@@ -82,12 +82,81 @@ pub fn drives(all: &Value) {
     }
 }
 
-/// The device of a drive that is written as `E:` or `E:\`.
+/// How the disks below them are, one line for each.
+pub fn disks(disks: &Value, drives: &Value) {
+    println!();
+    for disk in disks.as_array().into_iter().flatten() {
+        let on_it = |d: &&Value| d["disks"].as_array().is_some_and(|n| n.contains(&disk["number"]));
+        let letters: Vec<&str> = drives.as_array().into_iter().flatten().filter(on_it).filter_map(letter).collect();
+        println!("{:<30} {:<6} {}", disk["name"].as_str().unwrap_or_default(), letters.join(" "), health(disk));
+    }
+}
+
+fn letter(drive: &Value) -> Option<&str> {
+    drive["root"].as_str().map(|r| r.trim_end_matches('\\'))
+}
+
+fn health(disk: &Value) -> String {
+    let mut parts = vec![
+        match disk["health"].as_str().unwrap_or_default() {
+            "healthy" => "healthy",
+            "warning" => "look after it",
+            "failing" => "FAILING: copy everything off it now",
+            _ => "does not say how it is",
+        }
+        .to_string(),
+    ];
+    if let Some(t) = disk["celsius"].as_i64() {
+        parts.push(format!("{t} °C"));
+    }
+    if let Some(used) = disk["used"].as_u64() {
+        parts.push(format!("{used}% of its life used"));
+    }
+    parts.extend(disk["why"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)));
+    if let (Some(n), Some(what)) = (disk["errors"]["count"].as_u64(), disk["errors"]["what"].as_str()) {
+        parts.push(format!("noted by Windows in the last 30 days: {n}, the last time {what}"));
+    }
+    parts.join(", ")
+}
+
+pub fn rule(rule: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(limit) = rule["limit"].as_u64().filter(|l| *l > 0) {
+        parts.push(format!("at most {limit} MB a second"));
+    }
+    for (name, text) in [("alone", "one thing at a time"), ("verify", "everything is read again")] {
+        if rule[name] == true {
+            parts.push(text.into());
+        }
+    }
+    if parts.is_empty() { "no rule".into() } else { parts.join(", ") }
+}
+
+pub fn saved(one: &Value) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let list = |v: &Value| v.as_array().into_iter().flatten().map(text).collect::<Vec<_>>().join(", ");
+    let away = list(&one["away"]);
+    let away = if away.is_empty() { away } else { format!("  (connect {away} first)") };
+    format!(
+        "{:>3}  {}: {} {} to {}{away}",
+        one["id"],
+        text(&one["name"]),
+        text(&one["work"]),
+        list(&one["sources"]),
+        text(&one["target"])
+    )
+}
+
+/// A drive that is written as `E:` or `E:\`.
+pub fn drive_of<'a>(all: &'a Value, drive: &str) -> Result<&'a Value, String> {
+    let wanted = drive.trim_end_matches(['\\', '/']).to_lowercase();
+    let is = |d: &&Value| letter(d).is_some_and(|r| r.to_lowercase() == wanted);
+    all.as_array().into_iter().flatten().find(is).ok_or(format!("There is no drive {drive}."))
+}
+
+/// Its device, if it is one that can be removed.
 pub fn device_of(all: &Value, drive: &str) -> Result<Value, String> {
-    let letter = drive.trim_end_matches(['\\', '/']).to_lowercase();
-    let is = |d: &&Value| d["root"].as_str().is_some_and(|r| r.trim_end_matches('\\').to_lowercase() == letter);
-    let found = all.as_array().into_iter().flatten().find(is).ok_or(format!("There is no drive {drive}."))?;
-    match &found["device"]["id"] {
+    match &drive_of(all, drive)?["device"]["id"] {
         Value::Null => Err(format!("{drive} cannot be removed while the computer runs.")),
         id => Ok(id.clone()),
     }

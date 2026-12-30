@@ -113,7 +113,7 @@ export function App() {
         setOver(false);
         if (drop.current) drop.current(e.paths);
         else if (shelves.current) setFresh((f) => [...new Set([...(f ?? []), ...e.paths])]);
-        else setWish((w) => ({ sources: [...new Set([...(w?.sources ?? []), ...e.paths])], target: w?.target ?? null, work: w?.work ?? "copy" }));
+        else setWish((w) => ({ sources: [...new Set([...(w?.sources ?? []), ...e.paths])], target: w?.target ?? null, work: w?.work ?? "copy", saved: w?.saved }));
       }
     }).then((stop) => {
       if (gone) stop();
@@ -190,7 +190,7 @@ export function App() {
         ) : page.name === "clipboard" ? (
           <Clipboard wishes={settings.clipboard} sync={sync?.on && sync.devices.length > 0 ? sync : null} keysWrong={keysWrong} attempt={attempt} />
         ) : page.name === "tools" ? (
-          <Tools tool={tool} pick={setTool} who={who} checks={[...checks.values()]} hide={settings.hide} attempt={attempt} drop={drop} />
+          <Tools tool={tool} pick={setTool} who={who} checks={[...checks.values()]} hide={settings.hide} rules={settings.drives} attempt={attempt} drop={drop} />
         ) : page.name === "job" && job ? (
           <Detail job={job} attempt={attempt} back={job.work === "backup" && job.backup !== null ? () => setPage({ name: "backup", id: job.backup! }) : go("transfers")} look={(paths) => attempt(async () => { await ask("who", { paths }); setTool("in_use"); setPage({ name: "tools" }); })} />
         ) : (

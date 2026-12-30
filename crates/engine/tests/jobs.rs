@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::os::windows::fs::OpenOptionsExt;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[test]
 fn program() {
@@ -402,5 +402,96 @@ fn a_file_that_somebody_writes_to_is_copied_when_it_holds_still_and_named_when_i
     assert!(!place.at("to/x.log").exists() && tree(&place.at("to")).is_empty());
     let bad = engine.call("items", &json!({ "id": id, "state": "failed" })).unwrap();
     assert_eq!(bad[0]["note"], "changing");
+    engine.close();
+}
+
+#[test]
+fn a_copy_with_a_name_starts_again_with_one_word() {
+    let place = Place::new();
+    place.put("from/work/plan.txt", b"one");
+    let engine = place.engine();
+    let ask = |what: &str, args: Value| engine.call(what, &args);
+    let wish = |name: &str| {
+        json!({
+            "name": name, "work": "copy", "sources": [place.at("from/work")], "target": place.at("to"),
+            "options": { "if_exists": "newer", "verify": true, "limit": 0, "online": false },
+        })
+    };
+    let hears = engine.listen();
+    let one = ask("saved_set", wish("  Work  ")).unwrap();
+    assert_eq!(
+        (&one["name"], &one["away"], &one["options"]["if_exists"]),
+        (&json!("Work"), &json!([]), &json!("newer"))
+    );
+    assert!(hears.try_iter().any(|h| matches!(h, engine::Happened::Saved)));
+    // What makes no sense is refused with a reason.
+    for (bad, why) in [
+        (wish("work"), "is called"),
+        (wish(" "), "Give it a name"),
+        (
+            json!({ "name": "a", "work": "backup", "sources": [place.at("from")], "target": place.at("to") }),
+            "Only a copy",
+        ),
+        (json!({ "name": "a", "work": "copy", "sources": [place.at("gone")], "target": place.at("to") }), "not there"),
+        (
+            json!({ "id": 77, "name": "a", "work": "copy", "sources": [place.at("from")], "target": place.at("to") }),
+            "any more",
+        ),
+    ] {
+        let said = ask("saved_set", bad).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+    let job = ask("saved_start", json!({ "id": one["id"] })).unwrap();
+    wait(&engine, job["id"].as_i64().unwrap(), |j| j["state"] == "completed");
+    assert_eq!(text(&place, "to/work/plan.txt"), "one");
+    // The second time only what is new.
+    place.put("from/work/new.txt", b"two");
+    let job = ask("saved_start", json!({ "id": one["id"] })).unwrap();
+    let job = wait(&engine, job["id"].as_i64().unwrap(), |j| j["state"] == "completed");
+    assert_eq!((&job["tally"]["done"]["files"], &job["tally"]["same"]["files"]), (&json!(1), &json!(1)));
+    let mut other = wish("Letters");
+    other["id"] = one["id"].clone();
+    other["work"] = json!("move");
+    ask("saved_set", other).unwrap();
+    drop(engine);
+    // It is still there the next time.
+    let engine = place.engine();
+    let all = engine.call("saved", &json!({})).unwrap();
+    assert_eq!(
+        (all.as_array().unwrap().len(), &all[0]["name"], &all[0]["work"]),
+        (1, &json!("Letters"), &json!("move"))
+    );
+    engine.call("saved_remove", &json!({ "id": all[0]["id"] })).unwrap();
+    assert_eq!(engine.call("saved", &json!({})).unwrap(), json!([]));
+    assert!(engine.call("saved_start", &json!({ "id": 1 })).unwrap_err().contains("not saved any more"));
+    engine.close();
+}
+
+#[test]
+fn a_drive_has_rules_for_everything_that_goes_to_it() {
+    let place = Place::new();
+    place.put("from/large.bin", &bytes(7, 12 << 20));
+    let engine = place.engine();
+    let drive = platform::volume_of(&place.at("to")).unwrap().id;
+    let rule = |limit: u32, verify: bool| {
+        let rule = json!({ "limit": limit, "alone": true, "verify": verify });
+        engine.call("set", &json!({ "drives": { &drive: rule } })).unwrap()
+    };
+    rule(2, true);
+    let began = Instant::now();
+    let id = start(&engine, &place.job(Work::Copy, "large.bin", json!({ "limit": 50 })));
+    let job = wait(&engine, id, |j| j["speed"].as_u64() > Some(0) || j["state"] == "completed");
+    assert_eq!((&job["pace"], &job["options"]["limit"]), (&json!(2), &json!(50)), "the slower one counts");
+    // What runs already hears of it.
+    std::thread::sleep(Duration::from_millis(300));
+    rule(0, true);
+    let job = wait(&engine, id, |j| j["state"] == "completed");
+    assert_eq!(job["pace"], 50);
+    assert!(began.elapsed() < Duration::from_millis(3500), "it never became faster: {:?}", began.elapsed());
+    assert_eq!(std::fs::read(place.at("to/large.bin")).unwrap(), bytes(7, 12 << 20));
+    // A rule that says nothing is no rule.
+    let all =
+        engine.call("set", &json!({ "drives": { &drive: { "limit": 0, "alone": false, "verify": false } } })).unwrap();
+    assert_eq!(all["drives"], json!({}));
     engine.close();
 }

@@ -5,7 +5,7 @@ mod backup;
 
 use crate::breaks;
 use crate::check::{hex, unhex};
-use crate::copy::{self, BLOCK, Buffers, Control, Flow, SEGMENT, Side, Sum, Task, Trouble, Wish};
+use crate::copy::{self, BLOCK, Buffers, Control, Flow, Pace, SEGMENT, Side, Sum, Task, Trouble, Wish};
 use crate::leave::Leave;
 use crate::model::*;
 use crate::scan::{Against, Scan, decide};
@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Files up to this size are copied in groups: their data at once, then their names at once.
 const SMALL: u64 = 4 << 20;
@@ -901,7 +901,7 @@ impl<'a> Runner<'a> {
         if items.is_empty() {
             return Ok(());
         }
-        let began = Instant::now();
+        let mut pace = Pace::new(&self.live.control, 0);
         let bytes: u64 = items.iter().map(|i| i.stamp.size).sum();
         self.live.show(&self.name(&items[0]), bytes, Phase::Copying);
         let mut slots: Vec<Slot> = items.into_iter().map(|item| Slot { item, ready: None, fate: None }).collect();
@@ -933,11 +933,7 @@ impl<'a> Runner<'a> {
         side_by_side(workers, &mut slots, |s| step(s, &|item, ready| me.store_small(item, ready.as_mut())));
         breaks::here("group stored");
         self.name_group(slots)?;
-        let limit = self.live.control.limit.load(Ordering::Relaxed);
-        if limit > 0 {
-            let due = Duration::from_secs_f64(bytes as f64 / limit as f64);
-            self.live.control.sleep(due.saturating_sub(began.elapsed()));
-        }
+        pace.hold(&self.live.control, bytes);
         Ok(())
     }
 
