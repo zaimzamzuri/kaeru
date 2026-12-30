@@ -2,10 +2,14 @@ name: checks
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  windows:
+  look:
+    name: window and style
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -15,5 +19,22 @@ jobs:
         working-directory: apps/desktop
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --workspace --locked
-      - run: cargo test --workspace --locked --no-fail-fast
+  test:
+    name: test ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: copies and backups, crates: -p engine }
+          - { name: sync, crates: -p sync -p link }
+          - { name: "phone, vault and offsite", crates: -p portal -p vault -p offsite }
+          - { name: command line and Windows, crates: -p cli -p agents -p service -p platform, first: cargo build -p service -p cli --locked }
+          - { name: desktop, crates: -p desktop, first: npm ci --prefix apps/desktop && npm run build --prefix apps/desktop }
+    steps:
+      - uses: actions/checkout@v6
+      - if: matrix.first
+        run: ${{ matrix.first }}
+        shell: bash
+      - run: cargo test ${{ matrix.crates }} --locked --no-fail-fast

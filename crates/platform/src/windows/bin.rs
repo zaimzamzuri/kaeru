@@ -176,7 +176,9 @@ mod tests {
     #[test]
     fn it_goes_to_the_bin_or_stays() {
         let dir = tempfile::tempdir().unwrap();
-        let (one, two) = (dir.path().join("Kaeru test ä.txt"), dir.path().join("Kaeru test folder"));
+        // The bin notes long names. The temporary folder may be written with short ones.
+        let home = super::super::true_path(dir.path()).unwrap();
+        let (one, two) = (home.join("Kaeru test ä.txt"), home.join("Kaeru test folder"));
         std::fs::write(&one, "one").unwrap();
         std::fs::create_dir_all(two.join("inside")).unwrap();
         std::fs::write(two.join("inside/two.txt"), "two").unwrap();

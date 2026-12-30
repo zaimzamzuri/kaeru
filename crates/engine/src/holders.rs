@@ -140,8 +140,8 @@ impl Search {
             self.paths.iter().map(|p| platform::true_path(p).unwrap_or_else(|_| p.clone())).collect();
         let open = platform::open_files()?;
         for (pid, file) in &open.files {
-            if roots.iter().any(|r| is_within(file, r)) {
-                self.add(*pid, file, &names);
+            if let Some(n) = roots.iter().position(|r| is_within(file, r)) {
+                self.add(*pid, &as_named(file, &roots[n], &self.paths[n]), &names);
             }
         }
         // Parts of Windows itself hide nothing that could be closed.
@@ -261,4 +261,24 @@ impl Search {
         };
         inside.holders.insert(pid, holder);
     }
+}
+
+/// The same file, named from the place where the user looks. The system may write the way there with other names: long ones
+/// for short ones, or another letter.
+fn as_named(file: &Path, root: &Path, place: &Path) -> PathBuf {
+    let rest: PathBuf = file.components().skip(root.components().count()).collect();
+    if rest.as_os_str().is_empty() { place.into() } else { place.join(rest) }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_file_has_one_name() {
+    let named = |file: &str, root: &str, place: &str| as_named(Path::new(file), Path::new(root), Path::new(place));
+    assert_eq!(
+        named(r"C:\Users\someone long\films\a\b.mov", r"C:\Users\someone long\films", r"C:\Users\SOMEON~1\films"),
+        Path::new(r"C:\Users\SOMEON~1\films\a\b.mov")
+    );
+    assert_eq!(named(r"C:\work\b.mov", r"C:\work", r"S:\"), Path::new(r"S:\b.mov"));
+    assert_eq!(named(r"C:\b.mov", r"C:\", r"C:\"), Path::new(r"C:\b.mov"));
+    assert_eq!(named(r"C:\b.mov", r"C:\B.mov", r"C:\b.mov").as_os_str(), r"C:\b.mov");
 }
