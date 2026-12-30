@@ -454,11 +454,14 @@ fn old_dates_go_and_pinned_ones_stay() {
     let oldest = dates(&place)[0].clone();
     engine.call("backup_pin", &json!({ "id": id, "date": oldest, "on": true })).unwrap();
     engine.call("backup_set", &json!({ "id": id, "wishes": { "keep": { "latest": 0 } } })).unwrap();
+    // The clock may go on to the next hour while the test runs, and then one of that stays as well.
+    let mut hours = std::collections::BTreeSet::new();
     for i in 1..4 {
         place.put("from/docs/a.txt", format!("{i}").repeat(i + 1).as_bytes());
         again(&engine, &id);
+        hours.insert(dates(&place)[0][..13].to_string());
     }
-    assert_eq!(dates(&place).len(), if one_hour(&place) { 2 } else { 3 }, "of one hour only the last one stays");
+    assert_eq!(dates(&place).len(), 1 + hours.len(), "of one hour only the last one stays, and the pinned one");
     let keep = json!({ "latest": 1, "hours": 0, "days": 0, "weeks": 0, "months": 0 });
     engine.call("backup_set", &json!({ "id": id, "wishes": { "keep": keep } })).unwrap();
     place.put("from/docs/a.txt", b"the last one");
@@ -473,13 +476,6 @@ fn old_dates_go_and_pinned_ones_stay() {
     assert_eq!((dates(&place).len(), b["dates"].as_array().unwrap().len()), (1, 1));
     assert!(read(&place, &there[0]).2 == from(&place));
     engine.close();
-}
-
-/// Whether all dates are of the same hour. The clock may have gone on to the next one while the test ran.
-fn one_hour(place: &Place) -> bool {
-    let hour = |d: &String| d[..13].to_string();
-    let all = dates(place);
-    all.iter().all(|d| hour(d) == hour(&all[0]))
 }
 
 #[test]

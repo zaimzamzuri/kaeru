@@ -12,7 +12,8 @@ One quiet program for the files on your own computers. It grows in parts, and ea
 | Backups with every version, restore and an estimate of the time | **done**, our own ([decision 6](decisions/0006-backups-of-our-own.md)); to drives of this computer |
 | The same folder on your own computers | **done**, our own ([decision 9](decisions/0009-the-same-folder-on-several-computers.md)); tried between Windows and a Mac |
 | Sync on a Mac | **done**, on the command line ([decision 10](decisions/0010-the-mac-begins-with-sync.md)) |
-| A page for the phone, a program for Linux, control for AI agents | planned |
+| A page for the phone | **done**, off until it is switched on ([decision 11](decisions/0011-a-page-for-the-phone.md)); not tried with a real phone yet |
+| Sending files and the clipboard to another of your computers, a program for Linux, control for AI agents | planned |
 
 ## What it will not be
 

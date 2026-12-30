@@ -21,7 +21,7 @@
 - **There is no way through the internet.** The computers have to be in the same network, or in a private tunnel such as a VPN.
 - **Sync was tried between one Windows computer and one Mac** in a home network, and with two and three copies of Kaeru on one computer. Two Windows computers, a VPN and large networks were not tried.
 - **While Windows' firewall holds Kaeru back, this computer cannot be called.** It calls the others itself, and then everything goes in both directions. Between two computers that are both held back, one of them has to allow Kaeru.
-- **On a Mac there is only sync,** on the command line. No window, no copying, no backups, and it does not start by itself after a restart.
+- **On a Mac there are only sync and the page for phones,** on the command line. No window, no copying, no backups, and it does not start by itself after a restart.
 - **Between a Mac and Windows** the Finder's tags and extended attributes, links and the mark that makes a file a program do not go along. A program on a Mac stays one when a new version of it comes. An app of the Mac is a folder with links in it, so do not put apps into a shared folder.
 - **Names that Windows cannot have,** such as `a:b.txt` or `con.txt`, stay on the Mac, and Kaeru names them there.
 - **On a Mac the key of the computer is not sealed.** It lies in a folder that only this user can open, as the keys of `ssh` do.
@@ -31,6 +31,13 @@
 - **A file that another program holds open** is taken over when it is free. Until then it says so.
 - **Sync is no backup.** A mistake goes to the other computers too. Old versions stay in `.kaeru\old` for 30 days, as long as nobody removes them.
 - **Sync on drives without hard links (exFAT, FAT32)** was tested by switching hard links off, not on such a drive.
+- **The page for phones was tried in Chrome in the size of a phone,** and with programs that try to break in. A real phone, Safari and Firefox were not tried yet.
+- **The browser warns at the first visit.** Nobody gives out certificates for computers in a home, so Kaeru makes its own. Whoever wants to be sure compares its SHA-256 with the one that Kaeru shows.
+- **A phone reaches this computer only if the firewall of Windows allows it,** only in the same network, and only while Kaeru runs. Kaeru reads the rules and says so, and never changes them.
+- **A phone that sleeps sends nothing.** Leave the page open while files are on their way. Afterwards they go on, as long as the page was not closed. If it was, choose the same file again: it goes on where it was.
+- **A whole folder can be brought only from a computer,** by dropping it on the page. Phones give their browser single files.
+- **What is removed on the page goes to the Recycle Bin of the computer,** if that can take it. Otherwise, and on a Mac, it stays in `.kaeru\old` of the shared folder for 30 days, as does everything that was replaced.
+- **Links, hidden files and files that are only online are not shown on the page.** It has no small previews of pictures either.
 - **The clipboard history listens only while Kaeru runs.** It keeps at most 32 MB of one entry, and of a program's own formats only text, its looks, pictures and names of files.
 - **What looks like a password is guessed.** A password made of plain words is not hidden. Leave out the program it comes from, or pause.
 - **A program can be left out only if Windows still knows it** when something was copied. Some close too quickly for that.
@@ -43,4 +50,4 @@
 - **Network drives** use the same steps, but were not part of the measurements and the crash tests.
 - **The entries in Explorer are under "Show more options"** on Windows 11. Being in the first menu needs a signed package.
 - **The programs are not signed,** so Windows may ask before it starts them.
-- Windows, 64 bit. Sync also on a Mac with Apple's own processor.
+- Windows, 64 bit. Sync and the page for phones also on a Mac with Apple's own processor.

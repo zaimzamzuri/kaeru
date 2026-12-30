@@ -74,7 +74,8 @@ fn overview(view: &Value) -> String {
         } else {
             format!("last here {}", day(g["seen"].as_i64().unwrap_or(0)))
         };
-        let _ = writeln!(out, "{:>4}  {}, {seen}, {} at most", g["id"], text(&g["name"]), rights(&g["may"]));
+        let _ =
+            writeln!(out, "{:>4}  {}, {seen}, {} at most", g["id"].to_string(), text(&g["name"]), rights(&g["may"]));
     }
     out += if list(&view["shared"]).is_empty() {
         "\nNothing is shared yet: kaeru phone share FOLDER\n"
@@ -87,7 +88,7 @@ fn overview(view: &Value) -> String {
             Value::String(path) => format!("{path}, everybody {}", rights(&s["may"])),
             _ => "backup, only to look and fetch".into(),
         };
-        let _ = writeln!(out, "{:>4}  {}: {what}", s["id"], text(&s["name"]));
+        let _ = writeln!(out, "{:>4}  {}: {what}", s["id"].to_string(), text(&s["name"]));
     }
     out
 }

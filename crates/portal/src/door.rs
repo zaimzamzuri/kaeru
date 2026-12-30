@@ -441,7 +441,9 @@ fn state(hub: &Inner, guest: &Guest) -> Answer {
     let shared: Vec<Value> = hub.store.read(|k| {
         k.shared.iter().map(|s| json!({ "id": s.id, "name": s.name, "may": may(guest, s), "backup": matches!(s.what, What::Backup(_)) })).collect()
     });
-    Ok(words(&json!({ "computer": hub.computer, "me": guest.name, "shared": shared, "bin": hub.bin })))
+    Ok(words(
+        &json!({ "computer": hub.computer, "me": guest.name, "shared": shared, "bin": hub.bin, "copies": hub.copies }),
+    ))
 }
 
 /// Where something is looked at: a folder, or a backup.

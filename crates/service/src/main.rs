@@ -54,6 +54,7 @@ fn run(home: &Home) -> Result<(), String> {
             computer: platform::computer(),
             ask: Arc::new(move |what, args| asks.call(what, args)),
             bin: listen.is_none(),
+            copies: cfg!(windows),
         };
         let page = Arc::new(portal::Hub::open(setup).inspect_err(|e| eprintln!("{e}")));
         if let Ok(page) = &*page {

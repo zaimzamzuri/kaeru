@@ -37,7 +37,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tempfile = "3"
 windows-sys = "0.61"
 winreg = "0.56"
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

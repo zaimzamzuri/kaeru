@@ -204,6 +204,7 @@ pub fn open_with(dir: &Path, ask: portal::Ask) -> Hub {
         computer: "Desk".into(),
         ask,
         bin: false,
+        copies: true,
     })
     .unwrap()
 }

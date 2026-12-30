@@ -181,7 +181,7 @@ function bar() {
   const n = now.chosen.size, all = [...now.chosen], one = n === 1 ? now.entries.find((e) => pathOf(e) === all[0]) : null, b = $("bar");
   const change = may("change") && !now.share.backup;
   if (n) {
-    b.replaceChildren(button("down", one && !one.folder ? "Save" : "Save ZIP", () => save(all, one)), ...(change ? [one && button("pen", "Rename", () => rename(one)), button("move", "Move", () => place("move", all)), button("copy", "Copy", () => place("copy", all)), button("bin", "Remove", () => remove(all), { className: "bad" })].filter(Boolean) : []), button("close", `${n} chosen`, list2));
+    b.replaceChildren(button("down", one && !one.folder ? "Save" : "Save ZIP", () => save(all, one)), ...(change ? [one && button("pen", "Rename", () => rename(one)), button("move", "Move", () => place("move", all)), now.state.copies && button("copy", "Copy", () => place("copy", all)), button("bin", "Remove", () => remove(all), { className: "bad" })].filter(Boolean) : []), button("close", `${n} chosen`, list2));
   } else if (may("add") && !now.share.backup && !now.find) {
     const input = el("input", { type: "file", multiple: true, hidden: true, onchange: () => { bring([...input.files].map((file) => ({ file, within: "" }))); input.value = ""; } });
     b.replaceChildren(input, button("up", "Bring files", () => input.click(), { className: "main" }), button("plus", "New folder", folder));

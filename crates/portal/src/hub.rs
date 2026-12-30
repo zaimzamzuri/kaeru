@@ -35,6 +35,8 @@ pub struct Setup {
     pub ask: Ask,
     /// What is removed goes to the Recycle Bin, where it can. Tests leave the one of the user alone.
     pub bin: bool,
+    /// Whether this Kaeru can copy files. The one for macOS cannot yet.
+    pub copies: bool,
 }
 
 #[derive(Default)]
@@ -53,6 +55,7 @@ pub struct Inner {
     pub names: Vec<String>,
     pub ask: Ask,
     pub bin: bool,
+    pub copies: bool,
     /// How many are connected, by address.
     pub seats: Mutex<HashMap<IpAddr, usize>>,
     pub packs: AtomicUsize,
@@ -95,6 +98,7 @@ impl Hub {
             computer: setup.computer,
             ask: setup.ask,
             bin: setup.bin && platform::HAS_BIN,
+            copies: setup.copies,
             seats: Mutex::default(),
             packs: AtomicUsize::new(0),
             wall: Mutex::default(),

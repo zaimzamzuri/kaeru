@@ -3,7 +3,7 @@
 
 Kaeru copies large files on Windows so that a copy goes on where it was: after a crash, a restart, an unplugged drive or a full disk. *Kaeru* is Japanese for *to return*, and for *frog*.
 
-What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, the same folder on several computers, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
+What works today: copying and moving, with a queue, a history, a window, an icon beside the clock and a command line, backups with every version, the same folder on several computers, your folders on your phone, checking files and folders, finding duplicates, seeing who uses a file, removing drives, hiding folders, and a history of what you copied. [What else is planned](docs/product.md) is not in the program yet, and nothing in it pretends to be.
 
 ## What it does
 
@@ -12,6 +12,7 @@ What works today: copying and moving, with a queue, a history, a window, an icon
 - **Moves without risk.** An original is removed only after its copy was read again from the disk, compared, and has its final name.
 - **Keeps every version.** A backup is a folder for each date with ordinary files in it, readable on any computer without Kaeru. What did not change takes no room. Jump from date to date, find a file, and bring it back beside the one you have or where it was. Before the first one starts you see how many GB there are, how fast the drive really is and how long it takes.
 - **Keeps folders the same on your computers.** They talk straight to each other in your own network, sealed, without an account or a server. Connect them once with a code, share a folder, and see how many GB go which way and how long that takes before you press Start. What is replaced is kept as an old version, and what was changed on two computers is kept twice. It is off until you turn it on. This part also runs on a Mac.
+- **Opens your folders on your phone.** The phone needs no app: its browser opens a page of this computer, only in your own network and sealed. Point its camera at a picture once. You choose the folders and what may be done in each: look and fetch, also bring files, or change everything. Photos, films and music play right there, several files come as one archive, and a file on its way goes on after a break. Backups can be opened too, date by date, only to look and fetch. It is off until you turn it on.
 - **Waits for drives and for room.** Unplug a USB drive in the middle of a copy: it waits, and goes on by itself when the drive is back.
 - **Keeps disks fast.** One copy at a time on each hard disk, up to two on an SSD.
 - **Checks what is there already.** The SHA-256 and BLAKE3 of any file, compared with what its download page promised. A whole list such as `SHA256SUMS`. Two folders against each other, by size and time or byte by byte. A check only reads.
@@ -45,15 +46,18 @@ kaeru backup restore 1 latest work\plan.docx --to D:\back
 kaeru sync on
 kaeru sync code
 kaeru sync share D:\work Laptop
+kaeru phone on
+kaeru phone share D:\photos --may add
+kaeru phone code
 ```
 
 `Kaeru.exe --background` starts without a window. *Start with Windows* and *Kaeru in Explorer's menu* ("Paste with Kaeru" in a folder, "Check with Kaeru" on a file, "See who uses it" on both) are switches in the settings, and both are off until you turn them on. `Kaeru.exe --clean-up` takes them out of Windows again and shows every folder that Kaeru has hidden.
 
-Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port. Only sync does, when you switch it on, and it talks only to computers that you connected with a code.
+Its notes are in `%LOCALAPPDATA%\Kaeru`. It sends nothing anywhere and opens no network port. Only sync and the page for phones do, when you switch them on, and they talk only to computers and devices that you let in with a code.
 
 ## On a Mac
 
-There Kaeru keeps folders the same, with your Windows computers and with other Macs, and nothing else yet: no window, no copying, no backups. Put `kaeru-service` into a folder and `kaeru-cli` as `kaeru` into a folder `bin` inside it.
+There Kaeru keeps folders the same, with your Windows computers and with other Macs, and has the page for phones (`kaeru phone help`). Nothing else yet: no window, no copying, no backups. Put `kaeru-service` into a folder and `kaeru-cli` as `kaeru` into a folder `bin` inside it.
 
 ```
 kaeru sync on
@@ -66,6 +70,7 @@ Its notes are in `~/Library/Application Support/Kaeru`. It does not start by its
 
 ## Good to know
 
+- A phone calls this computer, so **the firewall of Windows has to let it in**. Kaeru says when it does not, and opens the right page of the settings. The change is yours.
 - If Windows' *Controlled folder access* is on, it keeps new programs from writing into Documents, Pictures and similar folders. Allow `kaeru-service.exe` in Windows Security to copy into them.
 - Read [what it does not do](docs/limitations.md) before you rely on it.
 - [How fast it is](docs/benchmarks.md), measured. `kaeru bench FROM TO` measures your own disks with files of its own.
@@ -89,6 +94,6 @@ On a Mac: `cargo build --release -p service -p cli`.
 cargo test --workspace
 ```
 
-The tests make their own files in the folder for temporary files. They kill the program at every single step of a copy and look whether everything still arrives. Sync is tried with two and three copies on this computer that talk over `127.0.0.1`, with random changes and sudden ends. On a Mac test `platform`, `link`, `sync` and `cli`; the rest is only there on Windows. To try moves between two real drives, set `KAERU_TEST_DRIVE` to a folder on another drive that tests may use.
+The tests make their own files in the folder for temporary files. They kill the program at every single step of a copy and look whether everything still arrives. Sync is tried with two and three copies on this computer that talk over `127.0.0.1`, with random changes and sudden ends. The page for phones is attacked over its real sealed line, also only on `127.0.0.1`. On a Mac test `platform`, `link`, `sync`, `portal` and `cli`; the rest is only there on Windows. To try moves between two real drives, set `KAERU_TEST_DRIVE` to a folder on another drive that tests may use.
 
 [How it is built](docs/architecture.md) · [Why it is built like that](docs/decisions/)

@@ -10,6 +10,7 @@
        kaeru-service.exe
        crates/engine     queue, copying, notes (SQLite)
        crates/sync       other computers (only when switched on)
+       crates/portal     the page for phones (only when switched on)
        crates/platform   Windows and macOS: files, disks, clipboard
 ```
 
@@ -18,6 +19,7 @@
 | `crates/platform` | everything that is particular to a system, in `windows` and `macos`, and nearly all unsafe code |
 | `crates/engine` | the jobs: `scan` finds files, `run` works on a job, `copy` moves bytes, `store` keeps notes, `engine` decides what runs |
 | `crates/sync` | the same folder on several computers: `hub` looks after everything, `greet` and `line` are the sealed line, `scan` sees what changed here, `tally` decides, `pull` fetches |
+| `crates/portal` | the page for phones: `hub` looks after everything, `door` is the web server, `guests` knows who is let in, `places` keeps everybody inside the shared folders, `put` takes files in, `page` is what the phone shows |
 | `crates/link` | the pipe and its messages |
 | `crates/service` | the program that owns the jobs |
 | `crates/cli` | the command line and `kaeru bench` |
@@ -64,6 +66,24 @@ Everyone fetches for themselves, and nobody writes on another computer. An answe
 
 For tests `KAERU_LISTEN=127.0.0.1:0` lets it listen on this computer only and look for nobody.
 
+## The page for phones
+
+[Decision 11](decisions/0011-a-page-for-the-phone.md) says who gets in. Every request goes the same way through `door.rs`, and stops at the first thing that is not right:
+
+1. The address it comes from is one of a home network, and there are not too many at once.
+2. It calls this computer by its own address or name. If it changes anything, it comes from Kaeru's own page.
+3. The device is let in. Only the page itself, which holds nothing of the user, is there for everybody.
+4. The folder is shared, and this device may do that there.
+5. `places.rs` turns the path into a real one, refuses `..`, links, devices and Kaeru's own folder, and looks at the end where it really leads.
+
+**Files that come** arrive in pieces of 4 MB, each with its SHA-256, into `.kaeru\page` of the shared folder. Every 64 MB are made safe on the disk and noted. After a break the phone asks how far it is and goes on there. At the end the file gets its time and then its name, in one step.
+
+**Files that go** are read in small pieces while they are sent, so their size does not matter for the memory. An archive is packed while it is sent. A file from a backup is compared with its BLAKE3 sum on the way, and if it is damaged, the download fails instead of looking whole.
+
+Copying is not done here. It becomes a job like every other one, with a queue, points and a history.
+
+For tests `KAERU_LISTEN=127.0.0.1:0` keeps the page on this computer too.
+
 ## What was copied
 
 `platform::Watch` hears that the clipboard has changed, `engine/clips.rs` decides whether it is wanted, seals it and keeps it in `clips\clips.db`, a database of its own beside the notes. What is larger than 256 KB is a sealed file beside it. The list is in memory, so a search takes no time. [Decision 8](decisions/0008-what-was-copied.md) says who can read it.
@@ -87,4 +107,4 @@ One JSON value on each line. `{"id":1,"cmd":"jobs","args":{}}` gets `{"id":1,"ok
 
 ## When the service runs
 
-It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. A backup that comes by itself keeps it running, and so does sync. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.
+It is started by whoever needs it. It ends 20 seconds after nobody is connected and nothing is left to do. A backup that comes by itself keeps it running, and so do sync and the page for phones. While the frog is beside the clock it stays, and sleeps without waking up as long as nothing happens.
