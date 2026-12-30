@@ -11,6 +11,17 @@ Measured on 29 December 2026 with `kaeru bench` on one computer (Windows 11, bui
 
 The drives were in use and partly full, so take these as what they are: one computer on one day. What they show is that the points, which make a copy able to go on, cost next to nothing there. Your disks will give other numbers: `kaeru bench FROM TO --size 4`.
 
+## The page for phones
+
+Measured on 30 December 2026 on one computer over `127.0.0.1`, with a file of 1 GB of random bytes on a SATA SSD. **No network is in these numbers**, and the other side was a small program and not a phone. A good wireless network carries 50 to 100 MB/s, so it is the slowest part.
+
+| What | Speed |
+| --- | ---: |
+| Fetch from the computer | 507 MB/s |
+| Bring to the computer, every piece checked and made safe on the disk | 190 MB/s |
+
+Both files were the same as the original afterwards. The service never used more than 31 MB of memory.
+
 ## The same folder on several computers
 
 **Between two computers.** Measured on 29 December 2026 in a home network: a Windows computer on a cable and a Mac mini (M1) on the wireless network. For comparison, 262 MB sent through `ssh` at the same place ran at 65 and 73 MB/s.

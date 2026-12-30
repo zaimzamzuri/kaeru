@@ -106,6 +106,57 @@ pub struct Folder {
     pub bytes: u64,
 }
 
+/// How far something is that is sent once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// Only where it comes from: what is in the folders is being looked at.
+    Counting,
+    /// The other side has not said yes yet.
+    Asked,
+    Going,
+    Done,
+    Refused,
+    Stopped,
+}
+
+impl Stage {
+    pub fn is_over(self) -> bool {
+        matches!(self, Stage::Done | Stage::Refused | Stage::Stopped)
+    }
+}
+
+/// What two computers say about something that is sent once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "say", rename_all = "snake_case")]
+pub enum Say {
+    /// Whoever sends: this is waiting here for you.
+    Offer { label: String, files: u64, bytes: u64 },
+    /// Whoever takes: so much of it is here.
+    At { stage: Stage, files: u64, bytes: u64, missed: u64 },
+    /// Whoever sends: it was taken back.
+    Stop,
+}
+
+/// A file or folder in something that is sent once.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Listed {
+    pub n: i64,
+    #[serde(rename = "p")]
+    pub path: String,
+    #[serde(rename = "d", skip_serializing_if = "is_not")]
+    pub folder: bool,
+    #[serde(rename = "s")]
+    pub size: u64,
+    #[serde(rename = "m")]
+    pub modified: u64,
+    #[serde(rename = "c")]
+    pub created: u64,
+    #[serde(rename = "a")]
+    pub attributes: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "want", rename_all = "snake_case")]
 pub enum Want {
@@ -113,6 +164,10 @@ pub enum Want {
     Blocks { folder: String, path: String, sum: String },
     /// A part of a file.
     Data { folder: String, path: String, sum: String, at: u64, size: u32 },
+    /// What is in something that is sent once, after this number.
+    List { parcel: String, after: i64 },
+    /// A part of a file in it.
+    Piece { parcel: String, n: i64, at: u64, size: u32 },
     /// So many bytes that mean nothing, to see how fast the line is.
     Trial { size: u32 },
 }
@@ -138,6 +193,10 @@ pub enum Word {
         first: bool,
         upto: i64,
         items: Vec<Item>,
+    },
+    Parcel {
+        id: String,
+        say: Say,
     },
     Ask {
         id: u64,

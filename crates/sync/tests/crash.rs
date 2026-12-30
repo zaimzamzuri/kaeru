@@ -102,3 +102,51 @@ fn between_two_names() {
 fn on_a_drive_without_second_names() {
     crash("between:1", Some("second_name"));
 }
+
+/// B crashes at `place` while something comes that was sent once, and then goes on.
+fn crash_with_a_parcel(place: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, mut b) = (Pc::new(dir.path(), "A"), Pc::new(dir.path(), "B"));
+    let to = a.pair(&b);
+    a.write("large.bin", noise(6, 80 << 20));
+    for n in 0..40 {
+        a.write(&format!("In/{n}.txt"), format!("number {n}"));
+    }
+    b.write("large.bin", "mine");
+    a.call("send_new", json!({ "device": to, "paths": [a.at("large.bin"), a.at("In")] }));
+    let view = b.wait("asked", |v| v["parcels"][0]["stage"] == "asked");
+    // It says yes, and ends before anything has come.
+    a.call("sync_set", json!({ "up": 1 }));
+    b.call("send_take", json!({ "id": view["parcels"][0]["id"], "to": b.files() }));
+    b.end();
+    a.call("sync_set", json!({ "up": 0 }));
+
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", "as_b", "--nocapture"]).env("KAERU_LAB", &b.dir).env("KAERU_LAB_PORT", b.port().to_string());
+    let out = child.env("KAERU_BREAK", place).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("break: "), "{place}: it did not crash there: {said}");
+
+    b.begin();
+    b.wait("done", |v| v["parcels"][0]["stage"] == "done");
+    let tree = b.tree();
+    // Two folders and files: what was there, what came, and nothing twice.
+    assert_eq!(tree.len(), 43, "{place}: {:?}", tree.keys().collect::<Vec<_>>());
+    assert_eq!((&*tree["large.bin"], &*tree[r"In\39.txt"]), ("mine", "number 39"), "{place}");
+    assert!(std::fs::read(b.at("large (2).bin")).unwrap() == noise(6, 80 << 20), "{place}");
+    let left = std::fs::read_dir(b.files())
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".kaeru-"));
+    assert_eq!(left.count(), 0, "{place}: something unfinished lies around");
+}
+
+#[test]
+fn in_the_middle_of_a_parcel() {
+    crash_with_a_parcel("part:30");
+    crash_with_a_parcel("filled:20");
+}
+#[test]
+fn between_the_files_of_a_parcel() {
+    crash_with_a_parcel("named:1");
+    crash_with_a_parcel("named:41");
+}

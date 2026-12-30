@@ -26,6 +26,11 @@ pub fn data_folder() -> io::Result<PathBuf> {
     Ok(home.join("Library/Application Support/Kaeru"))
 }
 
+/// The user's folder for downloads.
+pub fn downloads() -> Option<PathBuf> {
+    Some(home()?.join("Downloads"))
+}
+
 /// Only this user may look into the folder.
 pub fn only_mine(folder: &Path) -> io::Result<()> {
     std::fs::set_permissions(folder, PermissionsExt::from_mode(0o700))

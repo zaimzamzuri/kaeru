@@ -50,6 +50,12 @@ pub struct Device {
     pub added: i64,
     pub seen: Option<i64>,
     pub paused: bool,
+    /// Files that it sends come in without a question.
+    pub takes: bool,
+    /// What is copied here goes to its clipboard by itself.
+    pub clips_out: bool,
+    /// What it sends of its clipboard goes into the one here without a question.
+    pub clips_in: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +119,20 @@ CREATE INDEX away_sum ON away(share, sum) WHERE sum IS NOT NULL;
 CREATE TABLE blocks(sum BLOB NOT NULL UNIQUE, list BLOB NOT NULL);
 ";
 
+/// What came with the second version: things that are sent once.
+const SENDING: &str = "
+ALTER TABLE device ADD COLUMN takes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE device ADD COLUMN clips_out INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE device ADD COLUMN clips_in INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE parcel(n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, device INTEGER NOT NULL, out INTEGER NOT NULL,
+  label TEXT NOT NULL, files INTEGER NOT NULL, bytes INTEGER NOT NULL, stage TEXT NOT NULL, goal TEXT NOT NULL,
+  listed INTEGER NOT NULL, here_files INTEGER NOT NULL, here_bytes INTEGER NOT NULL, missed INTEGER NOT NULL,
+  why TEXT NOT NULL, made INTEGER NOT NULL, ended INTEGER, UNIQUE(device, out, id));
+CREATE TABLE piece(parcel INTEGER NOT NULL, n INTEGER NOT NULL, path TEXT NOT NULL, source TEXT NOT NULL, folder INTEGER NOT NULL,
+  size INTEGER NOT NULL, modified INTEGER NOT NULL, created INTEGER NOT NULL, attributes INTEGER NOT NULL, state INTEGER NOT NULL,
+  safe INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '', PRIMARY KEY(parcel, n)) WITHOUT ROWID;
+";
+
 const ITEM: &str = "path, folder, gone, size, modified, created, attributes, sum, versions";
 
 fn item_at(r: &Line, at: usize) -> rusqlite::Result<Item> {
@@ -149,6 +169,9 @@ fn device_at(r: &Line) -> rusqlite::Result<Device> {
         added: r.get(5)?,
         seen: r.get(6)?,
         paused: r.get(7)?,
+        takes: r.get(8)?,
+        clips_out: r.get(9)?,
+        clips_in: r.get(10)?,
     })
 }
 
@@ -174,7 +197,7 @@ fn share_at(r: &Line) -> rusqlite::Result<Share> {
     })
 }
 
-const DEVICE: &str = "n, key, name, fixed, at, added, seen, paused";
+const DEVICE: &str = "n, key, name, fixed, at, added, seen, paused, takes, clips_out, clips_in";
 const SHARE: &str = "n, id, label, place, way, leave_out, days, paused, started, looked, maker, epoch, created, same";
 
 /// Another number each time. It fits into a number with a sign.
@@ -198,8 +221,9 @@ impl Index {
         let db = open().map_err(say)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(say)?;
         match version {
-            0 => db.execute_batch(&format!("BEGIN; {TABLES} PRAGMA user_version=1; COMMIT;")).map_err(say)?,
-            1 => {}
+            0 => db.execute_batch(&format!("BEGIN; {TABLES} {SENDING} PRAGMA user_version=2; COMMIT;")).map_err(say)?,
+            1 => db.execute_batch(&format!("BEGIN; {SENDING} PRAGMA user_version=2; COMMIT;")).map_err(say)?,
+            2 => {}
             _ => return Err("The list of shared files was made by a newer Kaeru. Update this one.".into()),
         }
         let index = Index { db: Mutex::new(db), read: Mutex::new(open().map_err(say)?) };
@@ -236,7 +260,7 @@ impl Index {
         });
     }
 
-    fn with<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
+    pub(crate) fn with<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
         work(&locked(&self.db)).map_err(say)
     }
 
@@ -276,8 +300,8 @@ impl Index {
     pub fn set_device(&self, d: &Device) -> Result<()> {
         self.with(|db| {
             db.execute(
-                "UPDATE device SET name=?2, fixed=?3, paused=?4 WHERE n=?1",
-                params![d.n, d.name, d.fixed, d.paused],
+                "UPDATE device SET name=?2, fixed=?3, paused=?4, takes=?5, clips_out=?6, clips_in=?7 WHERE n=?1",
+                params![d.n, d.name, d.fixed, d.paused, d.takes, d.clips_out, d.clips_in],
             )
         })
         .map(drop)
@@ -296,7 +320,8 @@ impl Index {
     pub fn forget_device(&self, n: i64) -> Result<()> {
         self.with(|db| {
             let t = db.unchecked_transaction()?;
-            for table in ["away", "partner", "no_thanks"] {
+            t.execute("DELETE FROM piece WHERE parcel IN (SELECT n FROM parcel WHERE device=?1)", [n])?;
+            for table in ["away", "partner", "no_thanks", "parcel"] {
                 t.execute(&format!("DELETE FROM {table} WHERE device=?1"), [n])?;
             }
             t.execute("DELETE FROM device WHERE n=?1", [n])?;

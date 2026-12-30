@@ -14,6 +14,7 @@ pub mod key;
 pub mod line;
 pub mod names;
 pub mod old;
+pub mod parcels;
 mod pull;
 mod scan;
 mod talk;
@@ -82,6 +83,9 @@ pub fn is_near(ip: IpAddr) -> bool {
 
 /// A name that came from somewhere else, fit to be shown.
 pub fn tidy(name: &str) -> String {
+    // Some signs turn the direction of what follows, so that an .exe looks like a .txt.
+    let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let name: String = name.chars().filter(|c| !turns(*c)).collect();
     let words: Vec<&str> =
         name.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
     words.join(" ").chars().take(60).collect()

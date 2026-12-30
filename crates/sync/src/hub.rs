@@ -1,5 +1,7 @@
 //! Keeps everything together: the computers, the folders, and the threads that work for them.
 
+mod send;
+
 use crate::find::{self, Found, Sign};
 use crate::greet::{self, Keeper};
 use crate::index::{Device, Index, Share, new_number};
@@ -12,6 +14,8 @@ use crate::talk::{Conn, Limit};
 use crate::tally::{Amount, Tally, tally};
 use crate::words::{Folder, Want, Way, Word};
 use crate::{PORT, Trouble, is_near, locked, tidy};
+pub use send::ParcelView;
+
 use engine::leave::{Leave, usual};
 use engine::place::Place;
 use engine::speed::Speed;
@@ -75,11 +79,23 @@ pub struct Wishes {
     pub minutes: u32,
     /// So many seconds a file has to be quiet before it is looked at.
     pub quiet: u32,
+    /// Where files go that another computer sends. Empty: the folder for downloads.
+    pub inbox: String,
 }
 
 impl Default for Wishes {
     fn default() -> Self {
-        Wishes { on: false, name: String::new(), port: PORT, find: true, up: 0, down: 0, minutes: 60, quiet: 3 }
+        Wishes {
+            on: false,
+            name: String::new(),
+            port: PORT,
+            find: true,
+            up: 0,
+            down: 0,
+            minutes: 60,
+            quiet: 3,
+            inbox: String::new(),
+        }
     }
 }
 
@@ -186,6 +202,7 @@ struct Inner {
     /// Something new for whoever looks on.
     changed: AtomicBool,
     kick: (Mutex<bool>, Condvar),
+    post: send::Post,
     listeners: Mutex<Vec<mpsc::Sender<Value>>>,
 }
 
@@ -205,6 +222,9 @@ pub struct DeviceView {
     pub fixed: String,
     pub seen: Option<i64>,
     pub speed: u64,
+    pub takes: bool,
+    pub clips_out: bool,
+    pub clips_in: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -290,6 +310,10 @@ pub struct View {
     pub devices: Vec<DeviceView>,
     pub shares: Vec<ShareView>,
     pub offers: Vec<OfferView>,
+    /// What is sent once, the newest first.
+    pub parcels: Vec<ParcelView>,
+    /// Where it goes if nothing else is said.
+    pub inbox_now: String,
 }
 
 fn given<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
@@ -302,7 +326,7 @@ fn value(v: impl Serialize) -> Result<Value> {
 
 /// The commands that belong here.
 pub fn knows(what: &str) -> bool {
-    ["sync_", "pair_", "device_", "share_"].iter().any(|b| what.starts_with(b))
+    ["sync_", "pair_", "device_", "share_", "send_"].iter().any(|b| what.starts_with(b))
 }
 
 impl Hub {
@@ -346,9 +370,11 @@ impl Hub {
             news: Default::default(),
             changed: AtomicBool::new(true),
             kick: Default::default(),
+            post: Default::default(),
             listeners: Mutex::default(),
         });
         inner.set_limits();
+        inner.begin_post()?;
         let (a, b) = (inner.clone(), inner.clone());
         let threads = vec![spawn("sync", move || a.keep()), spawn("count", move || b.count())];
         Ok(Hub { inner, threads: Mutex::new(threads) })
@@ -379,6 +405,7 @@ impl Hub {
         for conn in locked(&i.conns).values() {
             conn.close();
         }
+        i.end_post();
         let ends: Vec<_> = locked(&i.works).drain().filter_map(|(_, (_, thread))| thread).collect();
         for thread in ends.into_iter().chain(locked(&self.threads).drain(..)) {
             let _ = thread.join();
@@ -415,6 +442,11 @@ impl Hub {
             "share_look" => i.look_again(id()?),
             "share_forget" => i.forget_share(id()?),
             "share_problems" => return value(i.problems(id()?)?),
+            "send_new" => return i.send_new(args).map(|n| json!({ "id": n })),
+            "send_take" => i.send_take(id()?, args),
+            "send_stop" => i.send_stop(id()?),
+            "send_clear" => i.send_clear(args),
+            "send_problems" => return value(i.send_problems(id()?)?),
             _ => return Err(format!("\"{what}\" is not known.")),
         };
         done?;
@@ -494,12 +526,13 @@ impl Inner {
                 self.all_conns().iter().for_each(|c| c.close());
             }
             self.match_works(on);
+            self.look_after_post();
             let over = locked(&self.code).as_ref().is_some_and(|c| c.until <= Instant::now());
             if over {
                 *locked(&self.code) = None;
                 self.changed();
             }
-            let busy = locked(&self.code).is_some() || self.all_works().iter().any(|w| w.is_busy());
+            let busy = locked(&self.code).is_some() || self.all_works().iter().any(|w| w.is_busy()) || self.has_post();
             if (self.changed.swap(false, Ordering::Relaxed) || busy)
                 && !locked(&self.listeners).is_empty()
                 && let Ok(view) = self.view()
@@ -746,6 +779,8 @@ impl Inner {
         let (me, to) = (self.clone(), conn.clone());
         threads.push(spawn("lists", move || me.tell_lists(&to)));
         self.tell_folders(&conn);
+        self.tell_parcels(&conn);
+        self.wake();
         while let Ok((word, data)) = receiver.hear() {
             match word {
                 Word::Hello { .. } | Word::Ping => {}
@@ -755,6 +790,7 @@ impl Inner {
                         break;
                     }
                 }
+                Word::Parcel { id, say } => self.hear_parcel(&conn, &id, say),
                 Word::Ask { id, want } => {
                     if waiting.fetch_add(1, Ordering::Relaxed) >= MOST_ASKED || ask.send((id, want)).is_err() {
                         break;
@@ -942,6 +978,7 @@ impl Inner {
     fn answer(&self, conn: &Conn, id: u64, want: &Want) {
         let answer = match want {
             Want::Trial { size } => Ok(vec![0xA5; (*size as usize).min(2 << 20)]),
+            Want::List { .. } | Want::Piece { .. } => self.give_parcel(conn, want),
             Want::Blocks { folder, path, sum } => self.give(conn, folder, path, sum, None),
             Want::Data { folder, path, sum, at, size } => self.give(conn, folder, path, sum, Some((*at, *size))),
         };
@@ -1492,6 +1529,10 @@ impl Inner {
             return Err("The port has to be 1024 or higher.".into());
         }
         wishes.minutes = wishes.minutes.clamp(1, 7 * 24 * 60);
+        wishes.inbox = wishes.inbox.trim().into();
+        if !wishes.inbox.is_empty() && !Path::new(&wishes.inbox).is_dir() {
+            return Err(format!("{} is not a folder.", wishes.inbox));
+        }
         wishes.quiet = wishes.quiet.clamp(1, 600);
         self.index.set_note("wishes", &serde_json::to_vec(&wishes).map_err(|e| e.to_string())?)?;
         *locked(&self.wishes) = wishes.clone();
@@ -1584,6 +1625,11 @@ impl Inner {
         if let Some(paused) = given::<Option<bool>>(args, "paused")? {
             device.paused = paused;
         }
+        for (name, wish) in
+            [("takes", &mut device.takes), ("clips_out", &mut device.clips_out), ("clips_in", &mut device.clips_in)]
+        {
+            *wish = given::<Option<bool>>(args, name)?.unwrap_or(*wish);
+        }
         self.index.set_device(&device)?;
         if device.paused
             && let Some(conn) = self.conn(id)
@@ -1597,6 +1643,7 @@ impl Inner {
 
     fn forget_device(&self, id: i64) -> Result<()> {
         self.index.device(id)?;
+        self.forget_post(id);
         self.index.forget_device(id)?;
         if let Some(conn) = locked(&self.conns).remove(&id) {
             conn.close();
@@ -1860,6 +1907,9 @@ impl Inner {
             code,
             code_seconds,
             shares: shares.iter().map(|s| self.share_view(s, &devices, wishes.on)).collect::<Result<_>>()?,
+            parcels: self
+                .parcel_views(|n| devices.iter().find(|d| d.n == n).map(|d| d.name.clone()).unwrap_or_default()),
+            inbox_now: self.inbox().map(|p| p.display().to_string()).unwrap_or_default(),
             devices: devices.into_iter().map(|d| self.device_view(d)).collect(),
             offers,
             wishes,
@@ -1878,6 +1928,9 @@ impl Inner {
             at: d.at,
             fixed: d.fixed,
             seen: d.seen,
+            takes: d.takes,
+            clips_out: d.clips_out,
+            clips_in: d.clips_in,
         }
     }
 

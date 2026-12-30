@@ -18,13 +18,15 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     GetTokenInformation, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
 };
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{
-    NIF_INFO, NIIF_LARGE_ICON, NIIF_USER, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    FOLDERID_Downloads, NIF_INFO, NIIF_LARGE_ICON, NIIF_USER, NIM_MODIFY, NOTIFYICONDATAW, SHGetKnownFolderPath,
+    Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 use winreg::RegKey;
@@ -69,6 +71,21 @@ unsafe fn name_of(sid: *mut c_void) -> io::Result<String> {
 pub fn data_folder() -> io::Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
     Ok(Path::new(&local).join("Kaeru"))
+}
+
+/// The user's folder for downloads, wherever they have put it.
+pub fn downloads() -> Option<PathBuf> {
+    let mut text = null_mut();
+    // SAFETY: Windows gives a text that ends with a zero, and it is released after it was read, also if there is none.
+    unsafe {
+        let got = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut text);
+        let path = (got >= 0 && !text.is_null()).then(|| {
+            let end = (0..).take_while(|i| *text.add(*i) != 0).count();
+            PathBuf::from(read(std::slice::from_raw_parts(text, end)))
+        });
+        CoTaskMemFree(text.cast());
+        path
+    }
 }
 
 /// Windows lets only this user into the folder of their programs' notes as it is.
