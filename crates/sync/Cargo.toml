@@ -3,6 +3,7 @@ name = "sync"
 description = "Folders that are kept the same on several computers of one person, straight from one to the other."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

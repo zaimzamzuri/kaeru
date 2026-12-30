@@ -3,6 +3,7 @@ name = "service"
 description = "The program in the background that owns the jobs. Windows and command lines come and go, it stays until its work is done."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]

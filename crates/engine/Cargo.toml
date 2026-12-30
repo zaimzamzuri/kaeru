@@ -3,6 +3,7 @@ name = "engine"
 description = "The jobs: what is copied, how far it is, and how it goes on after anything that can happen."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

@@ -3,6 +3,7 @@ name = "desktop"
 description = "The window and the frog beside the clock. They only show what the service does."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]

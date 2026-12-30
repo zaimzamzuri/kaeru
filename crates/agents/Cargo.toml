@@ -3,6 +3,7 @@ name = "agents"
 description = "What programs with an AI in them may see and ask for. Whatever changes something waits for the user's yes."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

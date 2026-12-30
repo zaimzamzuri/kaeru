@@ -12,5 +12,5 @@ for pair in "amd64 $1" "arm64 $2"; do
     install -m 755 "${pair#* }/kaeru-service" "$to/${pair%% *}/kaeru-service"
 done
 install -m 755 "$here/install.sh" "$to/"
-install -m 644 "$here/../licences.txt" "$here/kaeru.service" "$here/Dockerfile" "$here/compose.yaml" "$to/"
+install -m 644 "$here/../../LICENSE" "$here/../licences.txt" "$here/kaeru.service" "$here/Dockerfile" "$here/compose.yaml" "$to/"
 tar -C "$work" --owner=0 --group=0 --numeric-owner --sort=name -czf "$3" kaeru

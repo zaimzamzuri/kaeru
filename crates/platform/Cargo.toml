@@ -3,6 +3,7 @@ name = "platform"
 description = "Everything that is done differently on each system: files, disks, the clipboard. The only crate with unsafe code next to the window."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

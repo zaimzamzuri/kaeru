@@ -3,6 +3,7 @@ name = "offsite"
 description = "Backups somewhere else: sealed before they leave the computer, and nothing goes twice."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

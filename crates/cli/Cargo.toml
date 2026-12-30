@@ -3,6 +3,7 @@ name = "cli"
 description = "Kaeru on the command line."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Windows does not tell kaeru.exe from Kaeru.exe, the window. Put together, this one is bin\kaeru.exe.

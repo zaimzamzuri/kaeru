@@ -3,6 +3,7 @@ name = "vault"
 description = "Folders that are really locked: every file and every name in them is sealed, in a format that others read too."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

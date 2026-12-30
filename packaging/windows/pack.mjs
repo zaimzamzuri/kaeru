@@ -65,8 +65,8 @@ function zip(files) {
 mkdirSync(out, { recursive: true });
 const portable = join(out, `Kaeru-${version}-portable.zip`);
 const setup = join(out, `Kaeru-${version}-setup.exe`);
-const licences = readFileSync(join(here, '../licences.txt'), 'utf8').replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
-writeFileSync(portable, zip([...programs.map((p) => [`Kaeru/${p}`, readFileSync(join(from, p))]), ['Kaeru/Licences.txt', Buffer.from(licences)], ['Kaeru/data/Read me.txt', Buffer.from(note)]]));
+const text = (p) => Buffer.from(readFileSync(join(here, p), 'utf8').replaceAll('\r\n', '\n').replaceAll('\n', '\r\n'));
+writeFileSync(portable, zip([...programs.map((p) => [`Kaeru/${p}`, readFileSync(join(from, p))]), ['Kaeru/License.txt', text('../../LICENSE')], ['Kaeru/Licences.txt', text('../licences.txt')], ['Kaeru/data/Read me.txt', Buffer.from(note)]]));
 const words = { VERSION: version, FROM: from, HERE: here.replace(/[\\/]$/, ''), OUT: setup };
 execFileSync(process.env.MAKENSIS ?? 'makensis', ['-V2', '-INPUTCHARSET', 'UTF8', ...Object.entries(words).map(([k, v]) => `-D${k}=${v}`), join(here, 'kaeru.nsi')], { stdio: 'inherit' });
 const sums = [portable, setup].map((f) => `${createHash('sha256').update(readFileSync(f)).digest('hex')}  ${basename(f)}`);

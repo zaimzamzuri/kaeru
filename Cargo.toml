@@ -7,6 +7,8 @@ default-members = ["crates/platform", "crates/engine", "crates/sync", "crates/po
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/zaimzamzuri/kaeru"
 publish = false
 
 [workspace.dependencies]
